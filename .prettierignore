@@ -1,0 +1,9 @@
+node_modules/
+package-lock.json
+
+# Test fixtures and the example config keep their hand-tuned layout; they are
+# data files, not source.
+src/cases/*.json
+config.example.json
+# personal scratch, not part of the repo
+todo.md

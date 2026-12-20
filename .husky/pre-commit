@@ -1,0 +1,4 @@
+# Format + lint staged files, then re-typecheck the whole tree (type-aware
+# lint needs the program; a single-file fix can break an import elsewhere).
+npx lint-staged
+npm run typecheck

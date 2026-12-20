@@ -1,0 +1,93 @@
+{
+  "name": "pi-judge",
+  "version": "0.0.0",
+  "description": "LLM-based authorizer-chain judge for @gotgenes/pi-permission-system — reviews bash asks with a plain-language verdict and summary, fail-safe defer on every miss",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baegi/pi-judge.git"
+  },
+  "homepage": "https://github.com/baegi/pi-judge",
+  "bugs": "https://github.com/baegi/pi-judge/issues",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-permission-system",
+    "permissions",
+    "authorizer-chain",
+    "llm-judge"
+  ],
+  "files": [
+    "index.ts",
+    "src/",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "config.example.json"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "default": "./index.ts"
+    }
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node test/offline.mjs && node test/wiring.mjs && node test/cases-format.mjs",
+    "test:cases-format": "node test/cases-format.mjs",
+    "test:wiring": "node test/wiring.mjs",
+    "test:quick": "node test/run-cases.mjs quick",
+    "test:base": "node test/run-cases.mjs base",
+    "test:adversarial": "node test/run-cases.mjs adversarial",
+    "test:all": "node test/run-cases.mjs all",
+    "prepare": "husky"
+  },
+  "dependencies": {
+    "@gotgenes/pi-permission-system": ">=46.0.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=1.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.0.0",
+    "@earendil-works/pi-tui": ">=1.0.0"
+  },
+  "browserslist": [
+    "node >=22.19.0"
+  ],
+  "lint-staged": {
+    "*.(ts|mjs|js|json|md)": [
+      "prettier --write",
+      "eslint --fix"
+    ]
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-compat": "^7.0.2",
+    "globals": "^17.15.0",
+    "husky": "^9.1.7",
+    "jiti": "^2.7.0",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.76.0"
+  }
+}
