@@ -27,6 +27,12 @@
       "description": "Never drop the dependency range below its floor; Renovate should propose widening it, not rewrite >=46.0.0 to an exact pin.",
       "matchPackageNames": ["@gotgenes/pi-permission-system"],
       "rangeStrategy": "replace"
+    },
+    {
+      "description": "Keep the CI node-version pinned to the supported floor (engines >=22.19.0); bump it manually together with the engine floor.",
+      "matchFileNames": [".github/workflows/ci.yml"],
+      "matchDatasources": ["node-version"],
+      "enabled": false
     }
   ]
 }
