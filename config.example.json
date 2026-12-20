@@ -1,0 +1,19 @@
+{
+  "provider": "<your-provider>",
+  "model": "<your-model>",
+  "timeoutMs": 15000,
+  "maxTokens": 512,
+  "temperature": 0,
+  "mode": "observe",
+  "maxAllowRisk": "low",
+  "failureBudget": 3,
+  "globalHints": [
+    "only allow GET requests over the network",
+    "defer whenever the command text alone does not fully determine what will execute"
+  ],
+  "projectHints": {
+    "/home/user/src/example-project": [
+      "deny any command that writes outside the working directory"
+    ]
+  }
+}

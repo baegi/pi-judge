@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["npm", "github-actions"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": "Group routine minor/patch bumps into one PR per ecosystem.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "npm dependencies"
+    },
+    {
+      "description": "Group routine CI action bumps into one PR.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Majors get their own PR and never automerge: the host and permission-system APIs move together, and a major needs a live session, not just CI.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["dependencies", "major"]
+    },
+    {
+      "description": "Never drop the dependency range below its floor; Renovate should propose widening it, not rewrite >=46.0.0 to an exact pin.",
+      "matchPackageNames": ["@gotgenes/pi-permission-system"],
+      "rangeStrategy": "replace"
+    }
+  ]
+}
