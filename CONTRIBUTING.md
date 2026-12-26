@@ -180,8 +180,11 @@ follows; there is no release PR to merge. `.github/workflows/release.yml`
 uses [PaulHatch/semantic-version](https://github.com/marketplace/actions/git-semantic-version)
 to derive the next version from conventional commits: `fix:` → patch,
 `feat:` → minor, `feat!:`/`BREAKING CHANGE:` → major. It releases only
-when commits since the last tag touch source files (`src/**`, `index.ts`)
-— docs, tests, CI and dependency bumps ship no release. The workflow then
+when commits since the last tag touch the published surface — everything
+npm ships (the `files` entries in `package.json`, plus `package.json`
+itself), derived at workflow runtime — so docs and dependency bumps do
+ship a patch release, while tests and CI config do not. Any commit that
+touches the published surface bumps at least patch. The workflow then
 tags the release (the merged commit itself — nothing is pushed back),
 creates the GitHub Release (notes auto-generated from the commits) and
 publishes to npm. The version in `package.json` is a `0.0.0` placeholder:

@@ -36,10 +36,18 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
+      # Release paths mirror exactly what npm publishes (package.json "files"
+      # plus package.json itself), so this never needs manual maintenance.
+      - name: Derive release paths from package.json
+        id: paths
+        run: |
+          paths=$(jq -r '(.files + ["package.json"]) | join(" ")' package.json)
+          echo "change_path=$paths" >> "$GITHUB_OUTPUT"
+
       - id: version
         uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
         with:
-          change_path: "src index.ts"
+          change_path: ${{ steps.paths.outputs.change_path }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
