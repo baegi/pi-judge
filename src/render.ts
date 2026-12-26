@@ -16,25 +16,7 @@ import type {
 import { Text } from "@earendil-works/pi-tui";
 
 import { clampText } from "./text.ts";
-
-/** The custom entry type verdicts ride. Registered at extension load time. */
-export const JUDGE_ENTRY_TYPE = "pi-judge";
-
-export type JudgeEntryKind = "allow" | "deny" | "defer" | "observe";
-
-export interface JudgeEntryData {
-  kind: JudgeEntryKind;
-  /** The command the verdict settled — whitespace-flattened and capped by
-   *  the link; clipped again here for display. */
-  command: string;
-  /** The model's raw verdict, when there was one (defer/observe show what it
-   *  said, so the operator can compare against the mapped outcome). */
-  raw?: string | null;
-  risk?: string | null;
-  summary?: string | null;
-  /** The model's deny reason, in its own words. */
-  reason?: string | null;
-}
+import type { JudgeEntryData, JudgeEntryKind } from "./entry-schema.ts";
 
 /** Kind → (theme color role, glyph). Glyphs pi's own UI already renders
  *  (✓ → •); ✗ pairs with ✓ and shares its width class. */
