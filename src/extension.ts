@@ -28,7 +28,8 @@ import { HINTS_MAX_PER_TIER, HINT_MAX_CHARS, normalizeHint } from "./hints.ts";
 import { createJudgeLink, type JudgeLink } from "./judge.ts";
 import { readRecentJudgeEntries } from "./log.ts";
 import { runJudgeEval, type EvalOutcome, type EvalProgress } from "./eval.ts";
-import { JUDGE_ENTRY_TYPE, judgeEntryRenderer } from "./render.ts";
+import { judgeEntryRenderer } from "./render.ts";
+import { JUDGE_ENTRY_TYPE } from "./entry-schema.ts";
 import { safeUi, type SafeUi } from "./ui.ts";
 
 /** Only the session id is read from the manager (registration fallback);

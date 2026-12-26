@@ -26,7 +26,7 @@ import type { JudgeConfig } from "./config.ts";
 import { projectHintsFor } from "./hints.ts";
 import { callModel, type RegistryLike } from "./model.ts";
 import { buildAskView, buildPrompts, type AskView } from "./prompt.ts";
-import type { JudgeEntryData, JudgeEntryKind } from "./render.ts";
+import type { JudgeEntryData, JudgeEntryKind } from "./entry-schema.ts";
 import { clampText, SUMMARY_MAX_CHARS } from "./text.ts";
 import { mapOutcome, parseVerdict, type Outcome } from "./verdict.ts";
 

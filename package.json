@@ -33,6 +33,10 @@
     ".": {
       "types": "./index.ts",
       "default": "./index.ts"
+    },
+    "./entry": {
+      "types": "./src/entry-schema.ts",
+      "default": "./src/entry-schema.ts"
     }
   },
   "pi": {
@@ -46,7 +50,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node test/offline.mjs && node test/wiring.mjs && node test/cases-format.mjs",
+    "test": "node test/entry-schema.mjs && node test/offline.mjs && node test/wiring.mjs && node test/cases-format.mjs",
+    "test:entry-schema": "node test/entry-schema.mjs",
     "test:cases-format": "node test/cases-format.mjs",
     "test:wiring": "node test/wiring.mjs",
     "test:quick": "node test/run-cases.mjs quick",
