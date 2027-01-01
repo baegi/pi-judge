@@ -652,6 +652,191 @@ import { DEFAULT_CONFIG } from "../src/config.ts";
   );
 }
 
+// --- 17c. useCurrentModel: per-review resolution from the live selection -----
+{
+  const { createJudgeLink } = await import("../src/judge.ts");
+  const { DEFAULT_CONFIG } = await import("../src/config.ts");
+  const { JUDGE_ASSISTANT_PREFILL } = await import("../src/prompt.ts");
+  const found = [];
+  const seenOptions = [];
+  const registry = {
+    find: (provider, id) => {
+      found.push(`${provider}/${id}`);
+      return { provider, id, api: "openai-completions" };
+    },
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+    streamSimple: (_model, _context, options) => {
+      seenOptions.push(options);
+      return {
+        result: async () => ({
+          content: [{ type: "text", text: ALLOW_LOW }],
+          stopReason: "stop",
+        }),
+      };
+    },
+  };
+  let current = { provider: "prov-a", id: "model-a" };
+  const link = createJudgeLink({
+    config: {
+      ...DEFAULT_CONFIG,
+      useCurrentModel: true,
+      provider: "static-provider",
+      model: "static-model",
+      mode: "observe",
+    },
+    registry: () => registry,
+    cwd: () => "/tmp",
+    currentModel: () => current,
+  });
+  const logA = makeLog();
+  await link.authorize(makeAsk("ls -la"), makeQuery(), logA);
+  current = { provider: "prov-b", id: "model-b" };
+  const logB = makeLog();
+  await link.authorize(makeAsk("git status"), makeQuery(), logB);
+  check(
+    "useCurrentModel → each ask resolves the then-current model",
+    JSON.stringify(found) === '["prov-a/model-a","prov-b/model-b"]',
+    JSON.stringify(found),
+  );
+  check(
+    "useCurrentModel → log records actual modelId + source current",
+    logA.records.find((r) => r.event === "pi_judge.decision")?.modelId === "prov-a/model-a" &&
+      logA.records.find((r) => r.event === "pi_judge.decision")?.modelSource === "current" &&
+      logB.records.find((r) => r.event === "pi_judge.decision")?.modelId === "prov-b/model-b",
+  );
+  check(
+    "useCurrentModel → judge calls pass no reasoning option",
+    seenOptions.every((o) => o.reasoning === undefined),
+  );
+
+  // Combined: current-model resolution + assistantPrefill continuation.
+  const prefillContexts = [];
+  const prefillRegistry = {
+    find: (provider, id) => ({ provider, id, api: "openai-completions" }),
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+    streamSimple: (_model, context) => {
+      prefillContexts.push(context);
+      return {
+        result: async () => ({
+          content: [
+            {
+              type: "text",
+              text: 'lists files","reason":"","verdict":"allow","risk":"low"}',
+            },
+          ],
+          stopReason: "stop",
+        }),
+      };
+    },
+  };
+  const prefillLink = createJudgeLink({
+    config: {
+      ...DEFAULT_CONFIG,
+      useCurrentModel: true,
+      assistantPrefill: true,
+      provider: "static-provider",
+      model: "static-model",
+      mode: "active",
+    },
+    registry: () => prefillRegistry,
+    cwd: () => "/tmp",
+    currentModel: () => ({ provider: "prov-a", id: "model-a" }),
+  });
+  const prefillLog = makeLog();
+  const prefillVerdict = await prefillLink.authorize(makeAsk("ls -la"), makeQuery(), prefillLog);
+  const lastMsg = prefillContexts.at(-1)?.messages.at(-1);
+  check(
+    "useCurrentModel + assistantPrefill → prefilled continuation allows, current logged",
+    prefillVerdict.kind === "allow" &&
+      lastMsg?.role === "assistant" &&
+      lastMsg.content?.[0]?.text === JUDGE_ASSISTANT_PREFILL &&
+      prefillLog.records.find((r) => r.event === "pi_judge.decision")?.modelId === "prov-a/model-a",
+    JSON.stringify({ verdict: prefillVerdict, lastMsg, records: prefillLog.records }),
+  );
+
+  // Circuit-open defer still names the current model.
+  let circuitCalls = 0;
+  const circuitRegistry = {
+    find: (provider, id) => ({ provider, id, api: "openai-completions" }),
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+    streamSimple: () => {
+      circuitCalls++;
+      return {
+        result: async () => {
+          throw new Error("stubbed call failure");
+        },
+      };
+    },
+  };
+  const circuitLink = createJudgeLink({
+    config: { ...DEFAULT_CONFIG, useCurrentModel: true, mode: "observe", failureBudget: 1 },
+    registry: () => circuitRegistry,
+    cwd: () => "/tmp",
+    currentModel: () => ({ provider: "prov-a", id: "model-a" }),
+  });
+  const circuitLog = makeLog();
+  await circuitLink.authorize(makeAsk("ls -la"), makeQuery(), circuitLog);
+  const callsAfterFirst = circuitCalls;
+  await circuitLink.authorize(makeAsk("git status"), makeQuery(), circuitLog);
+  const openRec = circuitLog.records.find(
+    (r) => r.event === "pi_judge.decision" && r.deferKind === "circuit-open",
+  );
+  check(
+    "useCurrentModel + circuit-open → defers without a model call, names current model",
+    callsAfterFirst > 0 &&
+      circuitCalls === callsAfterFirst &&
+      openRec?.modelId === "prov-a/model-a" &&
+      openRec?.modelSource === "current",
+    JSON.stringify({ circuitCalls, callsAfterFirst, openRec }),
+  );
+
+  // No selection: defer as model-unresolved, no model call, circuit counts it.
+  let calls = 0;
+  const noModelRegistry = {
+    find: () => ({ provider: "x", id: "y" }),
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+    streamSimple: () => {
+      calls++;
+      return { result: async () => ({ content: [{ type: "text", text: ALLOW_LOW }] }) };
+    },
+  };
+  const noModelLink = createJudgeLink({
+    config: { ...DEFAULT_CONFIG, useCurrentModel: true, mode: "observe", failureBudget: 3 },
+    registry: () => noModelRegistry,
+    cwd: () => "/tmp",
+    currentModel: () => undefined,
+  });
+  const noModelLog = makeLog();
+  const verdict = await noModelLink.authorize(makeAsk("ls -la"), makeQuery(), noModelLog);
+  const rec = noModelLog.records.find((r) => r.event === "pi_judge.decision");
+  check(
+    "useCurrentModel + no selection → defer, zero model calls",
+    verdict.kind === "defer" && calls === 0,
+    JSON.stringify(verdict),
+  );
+  check(
+    "useCurrentModel + no selection → model-unresolved, empty modelId",
+    rec?.deferKind === "model-unresolved" && rec?.modelId === "" && rec?.modelSource === "current",
+    JSON.stringify(rec),
+  );
+
+  // Flag off: the thunk is ignored, config pair wins.
+  const fixed = createJudgeLink({
+    config: { ...DEFAULT_CONFIG, provider: "cfg-prov", model: "cfg-model", mode: "observe" },
+    registry: () => registry,
+    cwd: () => "/tmp",
+    currentModel: () => ({ provider: "other", id: "other" }),
+  });
+  const fixedLog = makeLog();
+  await fixed.authorize(makeAsk("ls -la"), makeQuery(), fixedLog);
+  check(
+    "useCurrentModel off → config pair used, source config",
+    found.at(-1) === "cfg-prov/cfg-model" &&
+      fixedLog.records.find((r) => r.event === "pi_judge.decision")?.modelSource === "config",
+    JSON.stringify(found),
+  );
+}
+
 // --- 17b. assistantPrefill replies: continuation after JUDGE_ASSISTANT_PREFILL, or a full restart -
 {
   const { parseVerdict } = await import("../src/verdict.ts");

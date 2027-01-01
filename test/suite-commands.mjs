@@ -231,6 +231,7 @@ const hintsStore = [];
     }),
     cwd: () => "/tmp",
     getSessionHints: () => hintsStore,
+    getCurrentModel: () => undefined,
     addSessionHint: (text) => {
       if (!text || text.length > 300) return "expected a non-empty string under 300 characters";
       if (hintsStore.length >= 10) return "the session hint tier is full (10)";

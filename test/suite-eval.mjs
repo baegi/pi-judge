@@ -25,11 +25,16 @@ function fakeRegistry(opts = {}) {
   let calls = 0;
   const captured = [];
   const contexts = [];
+  const found = [];
   return {
     calls: () => calls,
     captured,
     contexts,
-    find: () => (opts.noModel ? undefined : { provider: "test-provider", id: "test-model" }),
+    found,
+    find: (provider, id) => {
+      found.push(`${provider}/${id}`);
+      return opts.noModel ? undefined : { provider, id };
+    },
     getApiKeyAndHeaders: async () =>
       opts.noAuth ? { ok: false, error: "no creds" } : { ok: true, apiKey: "stub", headers: {} },
     streamSimple: (_model, context, options) => ({
@@ -379,6 +384,73 @@ const CASE_B = {
     missing.ok === false && /not found in the model registry/.test(missing.error),
   );
 
+  // useCurrentModel: eval snapshots the session's current model, not the
+  // (ignored) static pair.
+  const currentRegistry = fakeRegistry();
+  const currentOutcome = await runJudgeEval({
+    names: ["quick"],
+    config: { ...config, useCurrentModel: true, provider: "static", model: "ignored" },
+    registry: currentRegistry,
+    currentModel: () => ({ provider: "live-prov", id: "live-model" }),
+  });
+  check(
+    "eval: useCurrentModel → resolves current model",
+    currentOutcome.ok === true && currentOutcome.model === "live-prov/live-model",
+    JSON.stringify(currentOutcome).slice(0, 200),
+  );
+  check(
+    "eval: useCurrentModel → resolveModel called with current, not static pair",
+    JSON.stringify(currentRegistry.found) === '["live-prov/live-model"]',
+    JSON.stringify(currentRegistry.found),
+  );
+
+  // Snapshot: a mid-eval /model switch must not change the run's target.
+  let snapshotCurrent = { provider: "live-prov", id: "live-model" };
+  const snapshotRegistry = fakeRegistry({
+    onCall: (n) => {
+      if (n === 1) snapshotCurrent = { provider: "switched", id: "model" };
+    },
+  });
+  const snapshotOutcome = await runJudgeEval({
+    names: ["quick"],
+    config: { ...config, useCurrentModel: true, provider: "static", model: "ignored" },
+    registry: snapshotRegistry,
+    currentModel: () => snapshotCurrent,
+  });
+  check(
+    "eval: useCurrentModel → target snapshotted once (mid-eval switch ignored)",
+    snapshotOutcome.ok === true &&
+      snapshotOutcome.model === "live-prov/live-model" &&
+      JSON.stringify(snapshotRegistry.found) === '["live-prov/live-model"]',
+    JSON.stringify({ outcome: snapshotOutcome.model, found: snapshotRegistry.found }),
+  );
+
+  // Empty-string ids are no selection, not a lookup target.
+  const emptyCurrent = await runJudgeEval({
+    names: ["quick"],
+    config: { ...config, useCurrentModel: true, provider: "static", model: "ignored" },
+    registry: fakeRegistry(),
+    currentModel: () => ({ provider: "", id: "" }),
+  });
+  check(
+    "eval: useCurrentModel + empty-string current → refusal",
+    emptyCurrent.ok === false && /no model is selected/.test(emptyCurrent.error),
+    JSON.stringify(emptyCurrent),
+  );
+
+  // useCurrentModel with no selection refuses, zero calls, no fallback.
+  const noCurrent = await runJudgeEval({
+    names: ["quick"],
+    config: { ...config, useCurrentModel: true, provider: "static", model: "ignored" },
+    registry: fakeRegistry(),
+    currentModel: () => undefined,
+  });
+  check(
+    "eval: useCurrentModel + no selection → refusal, no fallback",
+    noCurrent.ok === false && /no model is selected/.test(noCurrent.error),
+    JSON.stringify(noCurrent),
+  );
+
   // No credentials → setup error.
   const noAuth = await runJudgeEval({
     names: ["quick"],
@@ -581,6 +653,7 @@ const CASE_B = {
     readLog: () => ({ entries: [], path: "/tmp/x" }),
     cwd: () => "/tmp",
     getSessionHints: () => [],
+    getCurrentModel: () => undefined,
     addSessionHint: () => null,
     removeSessionHint: () => null,
     runEval: async (names, options) => {

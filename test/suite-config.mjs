@@ -3,7 +3,7 @@
  */
 
 import { check } from "./helpers.mjs";
-import { DEFAULT_CONFIG, loadConfig, writeConfigFields } from "../src/config.ts";
+import { DEFAULT_CONFIG, loadConfig, modelLabelFor, writeConfigFields } from "../src/config.ts";
 import { HINTS_MAX_PER_TIER } from "../src/hints.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -293,6 +293,46 @@ import { join } from "node:path";
         bad.config.assistantPrefill === DEFAULT_CONFIG.assistantPrefill &&
         /assistantPrefill/.test(messages),
       JSON.stringify(bad.issues),
+    );
+
+    writeFileSync(path, JSON.stringify({ useCurrentModel: true }), "utf8");
+    const current = loadConfig(path);
+    check(
+      "loader: useCurrentModel true loads, default false",
+      current.config.useCurrentModel === true &&
+        current.issues.length === 0 &&
+        DEFAULT_CONFIG.useCurrentModel === false,
+      JSON.stringify(current.issues),
+    );
+
+    // modelLabelFor: current selection when the flag is on (or its absence);
+    // the static pair otherwise, even when a current model exists.
+    check(
+      "modelLabelFor: useCurrentModel → current (provider/id)",
+      modelLabelFor(
+        { ...DEFAULT_CONFIG, useCurrentModel: true, provider: "p", model: "m" },
+        { provider: "live", id: "x" },
+      ) === "current (live/x)",
+    );
+    check(
+      "modelLabelFor: useCurrentModel + no selection → current (none selected)",
+      modelLabelFor({ ...DEFAULT_CONFIG, useCurrentModel: true }) === "current (none selected)",
+    );
+    check(
+      "modelLabelFor: flag off → static pair wins over current",
+      modelLabelFor(
+        { ...DEFAULT_CONFIG, provider: "p", model: "m" },
+        { provider: "live", id: "x" },
+      ) === "p/m",
+    );
+
+    writeFileSync(path, JSON.stringify({ useCurrentModel: "yes" }), "utf8");
+    const badCurrent = loadConfig(path);
+    check(
+      "loader: non-boolean useCurrentModel → issue, default kept",
+      badCurrent.config.useCurrentModel === false &&
+        badCurrent.issues.some((i) => /useCurrentModel/.test(i.message)),
+      JSON.stringify(badCurrent.issues),
     );
 
     writeFileSync(path, JSON.stringify({ assistantPrefill: true }), "utf8");

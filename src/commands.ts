@@ -10,7 +10,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 
 import {
   LINK_NAME,
-  modelLabel,
+  modelLabelFor,
   type JudgeConfig,
   type JudgeMode,
   type LoadResult,
@@ -58,8 +58,11 @@ export interface JudgeCommandDeps {
   /** Remove a session hint by 1-based number (as `/judge hints` displays
    *  them); returns an error string on out-of-range, `null` on success. */
   removeSessionHint: (index: number) => string | null;
-  /** Run a live eval (`/judge eval`). Extension-owned: resolves the
-   *  configured model, probes the wire, replays the suites, and guards
+  /** The session's selected model, when one is (status display only). */
+  getCurrentModel: () => { provider: string; id: string } | undefined;
+  /** Run a live eval (`/judge eval`). Extension-owned: resolves the judge
+   *  model (current session model when `useCurrentModel` is on), probes the
+   *  wire, replays the suites, and guards
    *  one-at-a-time — the command only presents. */
   runEval: (
     names: string[],
@@ -366,7 +369,7 @@ export const HELP_TEXT = [
   "  /judge on          arm: honor allow/deny (mode: active)",
   "  /judge off         disable: unregister the link — no reviews, no model calls",
   "  /judge observe     log-only: verdicts logged, every ask still defers to you",
-  "  /judge eval <suite>  replay the live case suite against the configured model (quick|base|adversarial|full)",
+  "  /judge eval <suite>  replay the live case suite against the judge model (quick|base|adversarial|full)",
   `  /judge log [N]     last N review-log verdicts (default ${LOG_DEFAULT_N}, max ${LOG_MAX_N})`,
   "  /judge hints       list operator hints: global, project (current cwd), session",
   "  /judge hint <text>         add a session hint (in-memory, this session only)",
@@ -378,7 +381,7 @@ export const HELP_TEXT = [
   "  /judge help        this help",
   `Hints are operator policy the judge reads — plain prose, max ${HINT_MAX_CHARS} chars, max ${HINTS_MAX_PER_TIER} per tier.`,
   "Mode changes persist to config.json and take effect immediately.",
-  "eval spends model calls and can take minutes (full = base + adversarial); it runs the configured provider/model regardless of mode and never touches the link or the review log.",
+  "eval spends model calls and can take minutes (full = base + adversarial); it runs the judge's model (the current session model when useCurrentModel is on) regardless of mode and never touches the link or the review log.",
 ].join("\n");
 
 /** Parse a 1-based list number from `/judge unhint …` input; `null` when not
@@ -415,7 +418,7 @@ function renderStatus(deps: JudgeCommandDeps): string {
   const config = load.config;
   const lines: string[] = [`pi-judge — mode: ${config.mode}`];
   lines.push(
-    `model ${modelLabel(config)} — maxAllowRisk: ${config.maxAllowRisk} — timeout ${config.timeoutMs}ms — failureBudget ${config.failureBudget}`,
+    `model ${modelLabelFor(config, deps.getCurrentModel())} — maxAllowRisk: ${config.maxAllowRisk} — timeout ${config.timeoutMs}ms — failureBudget ${config.failureBudget}`,
   );
   lines.push(
     `link: ${deps.isRegistered() ? "registered this session" : "not registered (no live session)"}`,
@@ -507,7 +510,7 @@ async function handleEval(
   // would bury the conversation, and the final report is the output.
   const setEvalFooter = (text: string | undefined): void => ui.setStatus("judge-eval", text);
   notify(
-    `pi-judge eval — running ${names.join("+")} against ${modelLabel(config)}, sequentially — this spends model calls and can take minutes`,
+    `pi-judge eval — running ${names.join("+")} against ${modelLabelFor(config, deps.getCurrentModel())}, sequentially — this spends model calls and can take minutes`,
   );
   setEvalFooter("…");
   const outcome = await deps.runEval(names, {
