@@ -30,9 +30,11 @@ export type JudgeMode =
 const MODES: readonly JudgeMode[] = ["observe", "active", "off"];
 
 export interface JudgeConfig {
-  /** Required, no default ships — unset provider/model fail-safe defers every review. */
+  /** Required, no default ships — unset provider/model fail-safe defers every review. Ignored while `useCurrentModel` is true (kept in the file for switching back). */
   provider: string;
   model: string;
+  /** Judge with the model currently selected in the session (`/model`), resolved per review. While true, `provider`/`model` are ignored; a missing selection defers like any other unresolved model — no fallback to the static pair. Default false. */
+  useCurrentModel: boolean;
   /** Per-review budget in ms; the abort signal spans the whole call. */
   timeoutMs: number;
   /** Cap on the judge's answer tokens. */
@@ -80,6 +82,7 @@ export const DEFAULT_CONFIG: JudgeConfig = {
   // fail-safe defers with a "not configured" message (see model.ts).
   provider: "",
   model: "",
+  useCurrentModel: false,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   maxTokens: DEFAULT_MAX_TOKENS,
   assistantPrefill: false,
@@ -157,6 +160,18 @@ export function modelLabel(config: Pick<JudgeConfig, "provider" | "model">): str
     : "(unset — set provider/model in config.json)";
 }
 
+/** Model label for a live session: with `useCurrentModel`, the selected
+ *  model (or its absence); otherwise the static pair. */
+export function modelLabelFor(
+  config: Pick<JudgeConfig, "provider" | "model" | "useCurrentModel">,
+  current?: { provider: string; id: string },
+): string {
+  if (config.useCurrentModel) {
+    return current ? `current (${current.provider}/${current.id})` : "current (none selected)";
+  }
+  return modelLabel(config);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -222,19 +237,24 @@ export function loadConfig(path: string = configPath()): LoadResult {
     }
   };
 
+  const takeBoolean = (key: "useCurrentModel" | "assistantPrefill"): void => {
+    const value = raw[key];
+    if (value === undefined) return;
+    if (typeof value === "boolean") {
+      config[key] = value;
+    } else {
+      issues.push({ path, message: `${key}: expected a boolean, kept default` });
+    }
+  };
+
   takeString("provider");
   takeString("model");
+  takeBoolean("useCurrentModel");
   takePositiveInt("timeoutMs", MAX_TIMEOUT_MS);
   takePositiveInt("maxTokens");
   takePositiveInt("failureBudget");
 
-  if (raw.assistantPrefill !== undefined) {
-    if (typeof raw.assistantPrefill === "boolean") {
-      config.assistantPrefill = raw.assistantPrefill;
-    } else {
-      issues.push({ path, message: "assistantPrefill: expected a boolean, kept default" });
-    }
-  }
+  takeBoolean("assistantPrefill");
 
   // temperature: any number in [0, 2]; 0 is the sane reviewer default.
   if (raw.temperature !== undefined) {

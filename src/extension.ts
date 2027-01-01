@@ -19,7 +19,7 @@ import {
   LINK_NAME,
   configPath,
   loadConfig,
-  modelLabel,
+  modelLabelFor,
   writeConfigFields,
   type JudgeConfig,
   type LoadResult,
@@ -69,6 +69,10 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
   let dispose: (() => void) | undefined;
   let notifier: NotifyFn | undefined;
   let link: JudgeLink | undefined;
+  /** The session's selected model (provider/id), captured at `session_start`
+   *  and refreshed on `model_select`. `authorize()` gets no context, so the
+   *  link reads it through a thunk instead of a snapshot. */
+  let currentModel: { provider: string; id: string } | undefined;
   /** Session hints: `/judge`-only, in-memory, survive link rebuilds. */
   let sessionHints: string[] = [];
 
@@ -87,12 +91,6 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
     }
     // Fresh read, like getLoad: a hand edit since session_start must count.
     const config = loadConfig().config;
-    if (!config.provider || !config.model) {
-      return {
-        ok: false,
-        error: "provider/model not set in config.json — eval runs the configured judge model",
-      };
-    }
     const registry = refs?.registry;
     if (!registry) {
       return { ok: false, error: "no live model registry — start a pi session first" };
@@ -103,6 +101,7 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
         names,
         config,
         registry,
+        currentModel: () => currentModel,
         signal: options.signal,
         onProgress: options.onProgress,
       });
@@ -147,6 +146,7 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
       config: load.config, // fixed: a mode switch rebuilds the link
       registry: () => refs?.registry,
       cwd: () => refs?.cwd ?? process.cwd(),
+      currentModel: () => currentModel,
       sessionHints: () => sessionHints, // extension-owned: survives rebuilds
       notify: (message, level) => notifier?.(message, level),
       appendEntry: (data) => {
@@ -163,7 +163,7 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
       dispose = service.registerAuthorizer(LINK_NAME, next.authorize);
       link = next;
       console.log(
-        `[pi-judge] registered chain link "${LINK_NAME}" (mode: ${load.config.mode}, model: ${modelLabel(load.config)})`,
+        `[pi-judge] registered chain link "${LINK_NAME}" (mode: ${load.config.mode}, model: ${modelLabelFor(load.config, currentModel)})`,
       );
       return true;
     } catch (err) {
@@ -214,12 +214,18 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
       const message = `no config.json found at ${configPath()} — copy config.example.json there and set provider/model (until then every review defers)`;
       console.warn(`[pi-judge] ${message}`);
       ui.notify(`[pi-judge] ${message}`, "warning");
-    } else if (!load.config.provider || !load.config.model) {
+    } else if (load.config.useCurrentModel && !ctx.model) {
+      const message =
+        "useCurrentModel is on but no model is selected — the judge defers every review until a model is chosen with /model";
+      console.warn(`[pi-judge] ${message}`);
+      ui.notify(`[pi-judge] ${message}`, "warning");
+    } else if (!load.config.useCurrentModel && (!load.config.provider || !load.config.model)) {
       const message =
         "provider/model not set in config.json — the judge defers every review until both name a model from your Pi registry";
       console.warn(`[pi-judge] ${message}`);
       ui.notify(`[pi-judge] ${message}`, "warning");
     }
+    currentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
     refs = { registry: ctx.modelRegistry, sessionManager: ctx.sessionManager, cwd: ctx.cwd };
     rebuild();
     setJudgeFooter(ui, load.config.mode);
@@ -248,6 +254,12 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
     }
   });
 
+  // The selected model can change mid-session (`/model`, cycling, restore);
+  // track it here — the link reads it through a thunk, so no rebuild.
+  pi.on("model_select", (event) => {
+    currentModel = { provider: event.model.provider, id: event.model.id };
+  });
+
   pi.on("session_shutdown", (_event, ctx) => {
     try {
       dispose?.();
@@ -258,6 +270,7 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
     dispose = undefined;
     link = undefined;
     refs = undefined;
+    currentModel = undefined; // no cross-session leakage
     load = undefined; // no cross-session leakage
     notifier = undefined; // the captured UI belongs to the ended session
     sessionHints = []; // per-session means per-session
@@ -276,6 +289,7 @@ export function createJudgeExtension(pi: ExtensionAPI): void {
     getSessionHints: () => sessionHints,
     addSessionHint,
     removeSessionHint,
+    getCurrentModel: () => currentModel,
     runEval,
   });
 }

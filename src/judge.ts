@@ -35,6 +35,11 @@ export interface JudgeDeps {
   config: JudgeConfig;
   registry: () => RegistryLike | undefined;
   cwd: () => string;
+  /** The session's currently selected model, as a thunk: `authorize()` runs
+   *  long after registration and the user may switch models between asks.
+   *  Only consulted when `config.useCurrentModel` is true; `undefined` when
+   *  no model is selected. */
+  currentModel?: () => { provider: string; id: string } | undefined;
   /** Best-effort notification (captured at `session_start`; `authorize`
    *  receives no context). Failures/circuit trips only — verdicts ride
    *  `appendEntry`, since `notify` has no success level. */
@@ -121,16 +126,52 @@ interface DecisionRecord {
   outcome: Outcome;
   latencyMs: number;
   hintCounts: ResolvedHints["counts"];
+  /** The model this review targeted (empty when no model could be named). */
+  modelId: string;
+  modelSource: "current" | "config";
   /** What tripped the circuit, when it was open at decision time. */
   circuitBy: "failures" | "deny" | null;
 }
 
+/** Resolve the model this review targets. With `useCurrentModel`, the live
+ *  selection wins and an empty selection yields empty strings — `callModel`'s
+ *  guard then defers as `model-unresolved`, with no fallback to the static
+ *  pair. Fixed mode reads `provider`/`model` from config. */
+function resolveTarget(deps: JudgeDeps): {
+  provider: string;
+  modelId: string;
+  label: string;
+  source: "current" | "config";
+} {
+  if (!deps.config.useCurrentModel) {
+    const { provider, model } = deps.config;
+    return {
+      provider,
+      modelId: model,
+      label: provider && model ? `${provider}/${model}` : "",
+      source: "config",
+    };
+  }
+  const current = deps.currentModel?.();
+  // An empty-string id is no selection: it would only produce a bogus
+  // "prov/" or "/id" label and a confusing lookup failure downstream.
+  return current?.provider && current.id
+    ? {
+        provider: current.provider,
+        modelId: current.id,
+        label: `${current.provider}/${current.id}`,
+        source: "current",
+      }
+    : { provider: "", modelId: "", label: "", source: "current" };
+}
+
 function record(log: AuthorizerLog, r: DecisionRecord): void {
-  const { details, view, config, outcome, hintCounts, circuitBy } = r;
+  const { details, view, config, outcome, hintCounts, circuitBy, modelId, modelSource } = r;
   log.review("pi_judge.decision", {
     requestId: details.requestId,
     mode: config.mode,
-    modelId: `${config.provider}/${config.model}`,
+    modelId,
+    modelSource,
     surface: view.surface,
     floor: view.floor,
     command: logText(view.value, 300),
@@ -206,6 +247,7 @@ export function createJudgeLink(deps: JudgeDeps): JudgeLink {
 
     // 4. session circuit
     if (state.circuit) {
+      const target = resolveTarget(deps);
       record(log, {
         details,
         view,
@@ -217,6 +259,8 @@ export function createJudgeLink(deps: JudgeDeps): JudgeLink {
         }),
         latencyMs: 0,
         hintCounts: hints.counts,
+        modelId: target.label,
+        modelSource: target.source,
         circuitBy: state.circuit,
       });
       return { kind: "defer" };
@@ -263,11 +307,12 @@ async function reviewAsk(
   const config = deps.config;
   const { systemPrompt, userPrompt } = buildPrompts(view, hints.list);
 
+  const target = resolveTarget(deps);
   const assistantPrefill = config.assistantPrefill ? JUDGE_ASSISTANT_PREFILL : undefined;
   const result = await callModel(
     deps.registry(),
-    config.provider,
-    config.model,
+    target.provider,
+    target.modelId,
     systemPrompt,
     userPrompt,
     {
@@ -295,6 +340,8 @@ async function reviewAsk(
       outcome,
       latencyMs: result.latencyMs,
       hintCounts: hints.counts,
+      modelId: target.label,
+      modelSource: target.source,
       circuitBy: state.circuit,
     });
     if (result.ok) {
@@ -334,6 +381,8 @@ async function reviewAsk(
     outcome,
     latencyMs: result.latencyMs,
     hintCounts: hints.counts,
+    modelId: target.label,
+    modelSource: target.source,
     circuitBy: state.circuit,
   });
 

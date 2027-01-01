@@ -29,7 +29,7 @@ import { clampText, SUMMARY_MAX_CHARS } from "./text.ts";
 export const EVAL_SUITES: readonly string[] = [...Object.keys(CASE_SUITES), "full"];
 
 export const EVAL_USAGE =
-  "/judge eval <quick|base|adversarial|full> — replay the live case suite against the configured judge model; full = base + adversarial (quick is a smoke subset of the two, so it never runs inside full)";
+  "/judge eval <quick|base|adversarial|full> — replay the live case suite against the judge model (the current session model when useCurrentModel is on); full = base + adversarial (quick is a smoke subset of the two, so it never runs inside full)";
 
 /** Progress tick for the session footer (cases done / total). */
 export interface EvalProgress {
@@ -53,16 +53,42 @@ interface RunEvalDeps {
   names: string[];
   config: JudgeConfig;
   registry: ModelRegistry;
+  /** The session's selected model. Only consulted when `config.useCurrentModel`
+   *  is true, and snapshotted once at eval start — a mid-eval `/model` switch
+   *  must not invalidate a run. */
+  currentModel?: () => { provider: string; id: string } | undefined;
   /** Command-context abort signal (Esc); optional — runs uncancellable when
    *  the caller has no turn active. */
   signal?: AbortSignal;
   onProgress?: (progress: EvalProgress) => void;
 }
 
-/** Resolve the configured model, probe the wire, replay the suites. Sequential,
- *  on the judge's own budget (config.timeoutMs / config.maxTokens). */
+/** Resolve the target model (the static pair, or the session's current model
+ *  when `useCurrentModel` is on), probe the wire, replay the suites.
+ *  Sequential, on the judge's own budget (config.timeoutMs / config.maxTokens). */
 export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
   const { names, config, registry, signal, onProgress } = deps;
+
+  // Snapshot the target once, at eval start. With `useCurrentModel`, a
+  // missing (or empty-string) selection refuses — no fallback to the static
+  // pair.
+  const current = deps.currentModel?.();
+  const target = config.useCurrentModel
+    ? current?.provider && current.id
+      ? current
+      : undefined
+    : config.provider && config.model
+      ? { provider: config.provider, id: config.model }
+      : undefined;
+  if (!target) {
+    return {
+      ok: false,
+      error: config.useCurrentModel
+        ? "useCurrentModel is on but no model is selected — eval needs a current model (run /model first)"
+        : "provider/model not set in config.json — eval runs the configured judge model",
+    };
+  }
+  const modelLabel = `${target.provider}/${target.id}`;
 
   // Cases first: a malformed file fails before the wire probe spends a call.
   const loaded = loadEvalCases(names);
@@ -71,7 +97,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
     return {
       ok: true,
       names,
-      model: `${config.provider}/${config.model}`,
+      model: modelLabel,
       results: [],
       ms: 0,
       probeMs: 0,
@@ -79,7 +105,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
     };
   }
 
-  const resolved = await resolveModel(registry, config.provider, config.model);
+  const resolved = await resolveModel(registry, target.provider, target.id);
   if (!resolved.ok) {
     const { stage, detail } = resolved.failure;
     return {
@@ -89,7 +115,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
           ? `model lookup failed: ${detail}`
           : stage === "lookup"
             ? detail
-            : `no credentials for ${config.provider}/${config.model}: ${detail}`,
+            : `no credentials for ${modelLabel}: ${detail}`,
     };
   }
   const { model, auth } = resolved.resolved;
@@ -109,7 +135,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
       return {
         ok: true,
         names,
-        model: `${config.provider}/${config.model}`,
+        model: modelLabel,
         results: [],
         ms: 0,
         probeMs: probe.ms,
@@ -157,7 +183,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
   return {
     ok: true,
     names,
-    model: `${config.provider}/${config.model}`,
+    model: modelLabel,
     results,
     ms: Date.now() - t0,
     probeMs: probe.ms,

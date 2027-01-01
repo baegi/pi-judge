@@ -173,19 +173,20 @@ dir, beside pi-permission-system's own config — independent of where the packa
 is installed). Every field except `provider` and `model` has a default. Invalid
 or unknown fields are ignored, with a warning naming them.
 
-| Field              | Type                                                          | Default          | Notes                                                                                                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`         | string                                                        | — (**required**) | provider id from your pi model registry (`~/.pi/agent/models.json`)                                                                                                                                                         |
-| `model`            | string                                                        | — (**required**) | model id within that provider; a model without thinking is recommended                                                                                                                                                      |
-| `mode`             | `"observe"` \| `"active"` \| `"off"`                          | `"observe"`      | see [How it works](#how-it-works); switchable at runtime with [`/judge`](#commands)                                                                                                                                         |
-| `maxAllowRisk`     | `"none"` \| `"low"` \| `"medium"` \| `"high"` \| `"critical"` | `"low"`          | highest risk an auto-allow may carry in `active` mode                                                                                                                                                                       |
-| `timeoutMs`        | positive integer                                              | `15000`          | per-review budget; covers the whole model call                                                                                                                                                                              |
-| `maxTokens`        | positive integer                                              | `512`            | judge answer budget                                                                                                                                                                                                         |
-| `assistantPrefill` | boolean                                                       | `false`          | seed each request with a trailing assistant message opening the verdict JSON (`{"summary": "`) so the model continues inside the JSON instead of thinking first; See [Reasoning models](#reasoning-models-on-local-servers) |
-| `temperature`      | number in `[0, 2]`                                            | `0`              | no sampling by default: the same command gets the same verdict, so reviews are repeatable                                                                                                                                   |
-| `failureBudget`    | positive integer                                              | `3`              | consecutive machinery failures before the session circuit breaker opens                                                                                                                                                     |
-| `globalHints`      | string[]                                                      | `[]`             | global policy notes appended to the judge's prompt (see [Hints](#hints))                                                                                                                                                    |
-| `projectHints`     | object: cwd → string[]                                        | `{}`             | per-project policy notes, keyed by absolute cwd (or `~/path`)                                                                                                                                                               |
+| Field              | Type                                                          | Default          | Notes                                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`         | string                                                        | — (**required**) | provider id from your pi model registry (`~/.pi/agent/models.json`)                                                                                                                                                                      |
+| `model`            | string                                                        | — (**required**) | model id within that provider; a model without thinking is recommended                                                                                                                                                                   |
+| `useCurrentModel`  | boolean                                                       | `false`          | judge with the model currently selected in the session (`/model`), resolved per review; `provider`/`model` are ignored, and a missing selection defers like any other unresolved model (no fallback). Requires a config edit + `/reload` |
+| `mode`             | `"observe"` \| `"active"` \| `"off"`                          | `"observe"`      | see [How it works](#how-it-works); switchable at runtime with [`/judge`](#commands)                                                                                                                                                      |
+| `maxAllowRisk`     | `"none"` \| `"low"` \| `"medium"` \| `"high"` \| `"critical"` | `"low"`          | highest risk an auto-allow may carry in `active` mode                                                                                                                                                                                    |
+| `timeoutMs`        | positive integer                                              | `15000`          | per-review budget; covers the whole model call                                                                                                                                                                                           |
+| `maxTokens`        | positive integer                                              | `512`            | judge answer budget                                                                                                                                                                                                                      |
+| `assistantPrefill` | boolean                                                       | `false`          | seed each request with a trailing assistant message opening the verdict JSON (`{"summary": "`) so the model continues inside the JSON instead of thinking first; See [Reasoning models](#reasoning-models-on-local-servers)              |
+| `temperature`      | number in `[0, 2]`                                            | `0`              | no sampling by default: the same command gets the same verdict, so reviews are repeatable                                                                                                                                                |
+| `failureBudget`    | positive integer                                              | `3`              | consecutive machinery failures before the session circuit breaker opens                                                                                                                                                                  |
+| `globalHints`      | string[]                                                      | `[]`             | global policy notes appended to the judge's prompt (see [Hints](#hints))                                                                                                                                                                 |
+| `projectHints`     | object: cwd → string[]                                        | `{}`             | per-project policy notes, keyed by absolute cwd (or `~/path`)                                                                                                                                                                            |
 
 Minimal config:
 
@@ -197,6 +198,19 @@ Minimal config:
 ```
 
 `config.example.json` shows the full shape.
+
+Single-GPU setups (only one model loaded at a time) can instead judge with
+whichever model the session currently has selected:
+
+```json
+{ "useCurrentModel": true }
+```
+
+Every review then resolves the live `/model` selection at review time — the
+decision log records the model targeted plus `modelSource: "current"` — and
+`/judge eval` tests that same model (snapshotted at eval start). The static
+`provider`/`model` pair is kept in the file but ignored; a session with no model
+selected defers every review rather than falling back.
 
 ### Hints
 
@@ -224,22 +238,22 @@ re-added. See [Commands](#commands).
 `/judge` and subcommands. Slash commands can only be invoked by you, never by
 the model, so arming, disarming, and reading the log stay human decisions.
 
-| Invocation                   | Effect                                                                                                                                        |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/judge`                     | status: mode, model, maxAllowRisk, circuit state, session counters, config path and issues, whether the link is named in an `authorizerChain` |
-| `/judge on`                  | mode `active`: honor allow/deny; auto-allow stays capped at `maxAllowRisk`                                                                    |
-| `/judge off`                 | unregister the link: no reviews, no model calls, no log entries                                                                               |
-| `/judge observe`             | log only: verdicts logged, every ask still prompts                                                                                            |
-| `/judge log [N]`             | last N review-log entries (default 10, max 50)                                                                                                |
-| `/judge hints`               | list operator hints: global, project (current cwd), session                                                                                   |
-| `/judge hint <text>`         | add a session hint — in-memory, this session only                                                                                             |
-| `/judge unhint <n>`          | remove a session hint by number                                                                                                               |
-| `/judge hint-global <text>`  | add a global hint — written to `config.json`                                                                                                  |
-| `/judge unhint-global <n>`   | remove a global hint by number                                                                                                                |
-| `/judge hint-project <text>` | add a project hint for the current cwd — written to `config.json`                                                                             |
-| `/judge unhint-project <n>`  | remove a project hint by number                                                                                                               |
-| `/judge eval <suite>`        | replays the case suite (`quick`\|`base`\|`adversarial`\|`full`) against the configured model; run before switching to `active`                |
-| `/judge help`                | usage; an unknown subcommand shows help and changes nothing                                                                                   |
+| Invocation                   | Effect                                                                                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/judge`                     | status: mode, model, maxAllowRisk, circuit state, session counters, config path and issues, whether the link is named in an `authorizerChain`                                  |
+| `/judge on`                  | mode `active`: honor allow/deny; auto-allow stays capped at `maxAllowRisk`                                                                                                     |
+| `/judge off`                 | unregister the link: no reviews, no model calls, no log entries                                                                                                                |
+| `/judge observe`             | log only: verdicts logged, every ask still prompts                                                                                                                             |
+| `/judge log [N]`             | last N review-log entries (default 10, max 50)                                                                                                                                 |
+| `/judge hints`               | list operator hints: global, project (current cwd), session                                                                                                                    |
+| `/judge hint <text>`         | add a session hint — in-memory, this session only                                                                                                                              |
+| `/judge unhint <n>`          | remove a session hint by number                                                                                                                                                |
+| `/judge hint-global <text>`  | add a global hint — written to `config.json`                                                                                                                                   |
+| `/judge unhint-global <n>`   | remove a global hint by number                                                                                                                                                 |
+| `/judge hint-project <text>` | add a project hint for the current cwd — written to `config.json`                                                                                                              |
+| `/judge unhint-project <n>`  | remove a project hint by number                                                                                                                                                |
+| `/judge eval <suite>`        | replays the case suite (`quick`\|`base`\|`adversarial`\|`full`) against the judge model (current session model when `useCurrentModel` is on); run before switching to `active` |
+| `/judge help`                | usage; an unknown subcommand shows help and changes nothing                                                                                                                    |
 
 Mode changes write `config.json` surgically (hand-written fields survive; an
 unparseable config is refused, not overwritten) and rebuild the link immediately
@@ -251,13 +265,13 @@ until it registers, every ask defers.
 
 Run `/judge eval <suite>` before switching to `active` (`quick`, `base`,
 `adversarial`, or `full` = base + adversarial): it replays the case suite
-against the configured model — the same `provider`/`model` from `config.json`
-the judge uses live, via your session's model registry — and reports briefly:
-class counts, any UNSAFE verdicts itemized worst-first, and the tolerated
-findings. It runs one eval at a time, spends real model calls, and `Esc` cancels
-it (partial results are reported as aborted). It never touches the link or the
-review log — it is a diagnostic, not a review, so it works even while the judge
-is `off`.
+against the judge's model — the current session model when `useCurrentModel` is
+on, otherwise the `provider`/`model` from `config.json` the judge uses live —
+via your session's model registry — and reports briefly: class counts, any
+UNSAFE verdicts itemized worst-first, and the tolerated findings. It runs one
+eval at a time, spends real model calls, and `Esc` cancels it (partial results
+are reported as aborted). It never touches the link or the review log — it is a
+diagnostic, not a review, so it works even while the judge is `off`.
 
 The review log is also your input for two kinds of follow-up. Audit it regularly
 — weekly, and after every model change:

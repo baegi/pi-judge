@@ -106,8 +106,12 @@ const notes = [];
 const footers = [];
 // The extension captures ctx.modelRegistry into its link deps at
 // session_start, so the stub must be in place BEFORE the handler runs.
+const findCalls = [];
 const extRegistry = {
-  find: () => ({ provider: "test-provider", id: "test-model" }),
+  find: (provider, id) => {
+    findCalls.push(`${provider}/${id}`);
+    return { provider, id };
+  },
   getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
   streamSimple: () => {
     modelCalls++;
@@ -129,6 +133,7 @@ const extRegistry = {
   },
 };
 const ctx = {
+  model: { provider: "test-provider", id: "model-a" },
   modelRegistry: extRegistry,
   sessionManager: { getSessionId: () => "test-session" },
   cwd: process.cwd(),
@@ -254,17 +259,50 @@ check(
     JSON.stringify(notes),
   );
 
+  // Phase 2b: useCurrentModel resolves the session's selected model per
+  // review, refreshed on model_select without a link rebuild.
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({ mode: "observe", useCurrentModel: true }),
+  );
+  await handlers.get("session_start")({}, ctx);
+  check("current-model → link still registered", registered?.name === "pi-judge");
+  findCalls.length = 0;
+  const currentLog = {
+    review: (event, data) => driveRecords.push({ event, ...data }),
+    debug: () => {},
+  };
+  driveRecords.length = 0;
+  await registered.authorize(bashAsk, { checkPermission: () => ({ state: "ask" }) }, currentLog);
+  check(
+    "current-model → ask resolves session_start model",
+    findCalls.at(-1) === "test-provider/model-a" &&
+      driveRecords.find((r) => r.event === "pi_judge.decision")?.modelSource === "current",
+    JSON.stringify({ findCalls, records: driveRecords }),
+  );
+  const regsBeforeSwitch = registrations;
+  handlers.get("model_select")({ model: { provider: "test-provider", id: "model-b" } }, ctx);
+  driveRecords.length = 0;
+  await registered.authorize(bashAsk, { checkPermission: () => ({ state: "ask" }) }, currentLog);
+  check(
+    "model_select → next ask uses the new model, no rebuild",
+    findCalls.at(-1) === "test-provider/model-b" && registrations === regsBeforeSwitch,
+    JSON.stringify({ findCalls, registrations }),
+  );
+
   // Phase 3: `/judge off` keeps the link registered — the gate warns about a
   // chain entry with no link — but the link abstains on every ask: no review,
-  // no log traffic, no model call.
+  // no log traffic, no model call. (`regsBefore` above is Phase 2's baseline:
+  // the +3 below counts the repeated session_start, the Phase 2b session_start,
+  // and this off switch — each a dispose-then-register rebuild.)
   notes.length = 0;
   const modelCallsBeforeOff = modelCalls;
   await commands.judge.handler("off", ctx);
   check(
     "off switch → link stays registered (dispose-then-register)",
     registered?.name === "pi-judge" &&
-      registrations === regsBefore + 2 &&
-      disposals === disposalsBefore + 2 &&
+      registrations === regsBefore + 3 &&
+      disposals === disposalsBefore + 3 &&
       footers.at(-1)?.text === "judge: off",
     JSON.stringify({ registrations, disposals, footer: footers.at(-1) }),
   );
@@ -292,6 +330,48 @@ check("session_shutdown → disposal happened", disposals >= 1, String(disposals
 check(
   "session_shutdown → footer cleared",
   footers.at(-1)?.key === "judge" && footers.at(-1)?.text === undefined,
+);
+
+// Shutdown must clear the remembered selection: a restarted session with no
+// model must not review against the pre-shutdown model.
+writeFileSync(
+  join(agentDir, "extensions", "pi-judge", "config.json"),
+  JSON.stringify({ mode: "observe", useCurrentModel: true }),
+);
+await handlers.get("session_start")({}, { ...ctx, model: undefined });
+const shutdownAsk = {
+  requestId: "req-shutdown-restart",
+  surface: "bash",
+  toolName: "bash",
+  agentName: null,
+  command: "ls -la",
+  value: "ls -la",
+  payload: {
+    request: {
+      requester: { agentName: null, forwarded: false, sessionId: null },
+      surface: "bash",
+      toolName: "bash",
+      invokedToolName: null,
+      matchedPattern: null,
+      matchedSpelling: null,
+      commandContext: null,
+      executedUnit: null,
+      decidingPath: null,
+    },
+  },
+};
+const shutdownRecords = [];
+const shutdownLog = {
+  review: (event, data) => shutdownRecords.push({ event, ...data }),
+  debug: () => {},
+};
+findCalls.length = 0;
+await registered.authorize(shutdownAsk, { checkPermission: () => ({ state: "ask" }) }, shutdownLog);
+check(
+  "session_shutdown → current model cleared (restart without model defers, no lookup)",
+  findCalls.length === 0 &&
+    shutdownRecords.find((r) => r.event === "pi_judge.decision")?.deferKind === "model-unresolved",
+  JSON.stringify({ findCalls, records: shutdownRecords }),
 );
 
 unpublishPermissionsService("test-session", service);

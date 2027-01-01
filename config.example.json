@@ -1,6 +1,7 @@
 {
   "provider": "<your-provider>",
   "model": "<your-model>",
+  "useCurrentModel": false,
   "timeoutMs": 15000,
   "maxTokens": 512,
   "assistantPrefill": false,
