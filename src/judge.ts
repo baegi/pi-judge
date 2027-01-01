@@ -25,7 +25,7 @@ import type {
 import type { JudgeConfig } from "./config.ts";
 import { projectHintsFor } from "./hints.ts";
 import { callModel, type RegistryLike } from "./model.ts";
-import { buildAskView, buildPrompts, type AskView } from "./prompt.ts";
+import { buildAskView, buildPrompts, JUDGE_ASSISTANT_PREFILL, type AskView } from "./prompt.ts";
 import type { JudgeEntryData, JudgeEntryKind } from "./entry-schema.ts";
 import { clampText, SUMMARY_MAX_CHARS } from "./text.ts";
 import { mapOutcome, parseFailureKind, parseVerdict, type Outcome } from "./verdict.ts";
@@ -263,20 +263,26 @@ async function reviewAsk(
   const config = deps.config;
   const { systemPrompt, userPrompt } = buildPrompts(view, hints.list);
 
+  const assistantPrefill = config.assistantPrefill ? JUDGE_ASSISTANT_PREFILL : undefined;
   const result = await callModel(
     deps.registry(),
     config.provider,
     config.model,
     systemPrompt,
     userPrompt,
-    { timeoutMs: config.timeoutMs, maxTokens: config.maxTokens, temperature: config.temperature },
+    {
+      timeoutMs: config.timeoutMs,
+      maxTokens: config.maxTokens,
+      temperature: config.temperature,
+      assistantPrefill,
+    },
   );
 
-  const parsed = result.ok ? parseVerdict(result.text) : null;
+  const parsed = result.ok ? parseVerdict(result.text, assistantPrefill) : null;
   if (!parsed) {
     state.consecutiveFailures++;
     if (state.consecutiveFailures >= config.failureBudget) tripCircuit(state, deps, "failures");
-    const kind = result.ok ? parseFailureKind(result.text) : result.kind;
+    const kind = result.ok ? parseFailureKind(result.text, assistantPrefill) : result.kind;
     const outcome = mapOutcome(null, {
       mode: config.mode,
       deferKind: kind,
@@ -292,9 +298,15 @@ async function reviewAsk(
       circuitBy: state.circuit,
     });
     if (result.ok) {
+      // An assistant-prefilled reply is only the continuation: log it rejoined so the
+      // debug record shows the JSON the model actually produced.
+      const displayText =
+        assistantPrefill && !parseVerdict(result.text)
+          ? assistantPrefill + result.text
+          : result.text;
       log.debug("pi_judge.unparseable", {
         requestId: details.requestId,
-        rawReply: logText(result.text, 500),
+        rawReply: logText(displayText, 500),
         consecutiveFailures: state.consecutiveFailures,
       });
     } else {

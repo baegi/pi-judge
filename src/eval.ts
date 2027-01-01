@@ -20,6 +20,7 @@ import {
   type CaseResult,
 } from "./eval-engine.ts";
 import { resolveModel } from "./model.ts";
+import { JUDGE_ASSISTANT_PREFILL } from "./prompt.ts";
 import { clampText, SUMMARY_MAX_CHARS } from "./text.ts";
 
 /** The suites `/judge eval` accepts; `full` = base + adversarial. Derived from
@@ -93,12 +94,14 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
   }
   const { model, auth } = resolved.resolved;
 
+  const assistantPrefill = config.assistantPrefill ? JUDGE_ASSISTANT_PREFILL : undefined;
   const probe = await probeWire({
     registry,
     model,
     apiKey: auth.apiKey,
     headers: auth.headers,
     timeoutMs: config.timeoutMs,
+    assistantPrefill,
     signal,
   });
   if (!probe.ok) {
@@ -140,6 +143,7 @@ export async function runJudgeEval(deps: RunEvalDeps): Promise<EvalOutcome> {
       headers: auth.headers,
       timeoutMs: config.timeoutMs,
       maxTokens: config.maxTokens,
+      assistantPrefill,
       sessionId: CASE_SUITES[name]!.sessionId,
       signal,
       onResult: () => {

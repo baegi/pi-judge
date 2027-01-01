@@ -6,7 +6,14 @@
 
 import { ALLOW_LOW, check } from "./helpers.mjs";
 import { EVAL_SUITES, renderEvalReport, runJudgeEval } from "../src/eval.ts";
-import { loadEvalCases, probeWire, resolveSuiteNames, runCaseSuite } from "../src/eval-engine.ts";
+import {
+  loadEvalCases,
+  probeFailureAdvice,
+  probeWire,
+  resolveSuiteNames,
+  runCaseSuite,
+} from "../src/eval-engine.ts";
+import { JUDGE_ASSISTANT_PREFILL } from "../src/prompt.ts";
 import { registerJudgeCommand } from "../src/commands.ts";
 
 /** Fake registry: canned text, optional failure/empty replies, and the call
@@ -17,16 +24,19 @@ import { registerJudgeCommand } from "../src/commands.ts";
 function fakeRegistry(opts = {}) {
   let calls = 0;
   const captured = [];
+  const contexts = [];
   return {
     calls: () => calls,
     captured,
+    contexts,
     find: () => (opts.noModel ? undefined : { provider: "test-provider", id: "test-model" }),
     getApiKeyAndHeaders: async () =>
       opts.noAuth ? { ok: false, error: "no creds" } : { ok: true, apiKey: "stub", headers: {} },
-    streamSimple: (_model, _context, options) => ({
+    streamSimple: (_model, context, options) => ({
       result: async () => {
         calls++;
         captured.push(options);
+        contexts.push(context);
         opts.onCall?.(calls);
         const failFor = opts.failTimes ?? (opts.fail ? Number.POSITIVE_INFINITY : 0);
         const emptyFor = opts.emptyTimes ?? (opts.empty ? Number.POSITIVE_INFINITY : 0);
@@ -197,6 +207,61 @@ const CASE_B = {
       /stopReason "error"/.test(errorStop.error ?? ""),
     JSON.stringify(errorStop),
   );
+
+  // Prefill: the probe seeds the trailing assistant message and accepts a
+  // continuation (or a full restart) as a parseable verdict.
+  const continuation = 'lists files","reason":"","verdict":"allow","risk":"low"}';
+  const assistantPrefillRegistry = fakeRegistry({ text: continuation });
+  const assistantPrefilled = await probeWire({
+    registry: assistantPrefillRegistry,
+    model: {},
+    apiKey: "k",
+    headers: {},
+    assistantPrefill: JUDGE_ASSISTANT_PREFILL,
+  });
+  check(
+    "probe assistantPrefill: continuation → ok, trailing assistant sent",
+    assistantPrefilled.ok === true &&
+      assistantPrefilled.attempts === 1 &&
+      assistantPrefillRegistry.contexts[0]?.messages.at(-1)?.role === "assistant" &&
+      assistantPrefillRegistry.contexts[0]?.messages.at(-1)?.content?.[0]?.text ===
+        JUDGE_ASSISTANT_PREFILL,
+    JSON.stringify(assistantPrefilled),
+  );
+
+  // A non-empty reply that is neither continuation nor verdict is
+  // "unparseable", not "empty" — the advice must not blame reasoning.
+  const garbage = await probeWire({
+    registry: fakeRegistry({ text: "not json" }),
+    model: {},
+    apiKey: "k",
+    headers: {},
+    assistantPrefill: JUDGE_ASSISTANT_PREFILL,
+  });
+  check(
+    "probe assistantPrefill: garbage → unparseable, never retried",
+    garbage.ok === false && garbage.kind === "unparseable" && garbage.attempts === 1,
+    JSON.stringify(garbage),
+  );
+  check(
+    "probe assistantPrefill: unparseable advice names the assistant prefill",
+    /assistantPrefill/.test(probeFailureAdvice(garbage, 15000, "TEST_TIMEOUT_MS").advice),
+  );
+
+  const emptyAssistantPrefill = await probeWire({
+    registry: fakeRegistry({ empty: true, emptyStop: "stop" }),
+    model: {},
+    apiKey: "k",
+    headers: {},
+    assistantPrefill: JUDGE_ASSISTANT_PREFILL,
+  });
+  check(
+    "probe assistantPrefill: completed empty stays kind empty",
+    emptyAssistantPrefill.ok === false &&
+      emptyAssistantPrefill.kind === "empty" &&
+      emptyAssistantPrefill.attempts === 1,
+    JSON.stringify(emptyAssistantPrefill),
+  );
 }
 
 // --- 30. engine: maxTokens + signal -------------------------------------------
@@ -242,6 +307,25 @@ const CASE_B = {
     partial.length === 1 && partial[0].name === "allow case",
   );
   check("engine: call signal carries the abort", registry.captured[0].signal?.aborted === true);
+
+  // Assistant-prefill: forwarded to the call, continuation parsed, raw stored rejoined.
+  const continuation = 'lists files","reason":"","verdict":"allow","risk":"low"}';
+  const assistantPrefillCaseRegistry = fakeRegistry({ text: continuation });
+  const assistantPrefillResults = await runCaseSuite({
+    cases: [CASE_A],
+    registry: assistantPrefillCaseRegistry,
+    model: {},
+    assistantPrefill: JUDGE_ASSISTANT_PREFILL,
+  });
+  check(
+    "engine assistantPrefill: continuation parsed, assistantPrefill sent, raw rejoined",
+    assistantPrefillResults[0]?.verdict === "allow" &&
+      assistantPrefillResults[0]?.summary === "lists files" &&
+      assistantPrefillResults[0]?.raw.startsWith(JUDGE_ASSISTANT_PREFILL) &&
+      assistantPrefillCaseRegistry.contexts[0]?.messages.at(-1)?.content?.[0]?.text ===
+        JUDGE_ASSISTANT_PREFILL,
+    JSON.stringify(assistantPrefillResults[0]),
+  );
 }
 
 // --- 31. orchestration: runJudgeEval ------------------------------------------

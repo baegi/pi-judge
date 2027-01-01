@@ -37,6 +37,8 @@ export interface JudgeConfig {
   timeoutMs: number;
   /** Cap on the judge's answer tokens. */
   maxTokens: number;
+  /** Force direct-JSON generation: the request ends with a trailing assistant message carrying the opening of the verdict object (`{"summary": "`) so the model continues inside the JSON instead of thinking first. Only verified on llama.cpp; opt-in — servers that restart the turn or reject trailing assistant messages will defer (fail-safe) rather than misjudge. Default false. */
+  assistantPrefill: boolean;
   /** Sampling temperature (0: same ask, same answer). */
   temperature: number;
   mode: JudgeMode;
@@ -80,6 +82,7 @@ export const DEFAULT_CONFIG: JudgeConfig = {
   model: "",
   timeoutMs: DEFAULT_TIMEOUT_MS,
   maxTokens: DEFAULT_MAX_TOKENS,
+  assistantPrefill: false,
   temperature: 0,
   mode: "observe",
   maxAllowRisk: "low",
@@ -224,6 +227,14 @@ export function loadConfig(path: string = configPath()): LoadResult {
   takePositiveInt("timeoutMs", MAX_TIMEOUT_MS);
   takePositiveInt("maxTokens");
   takePositiveInt("failureBudget");
+
+  if (raw.assistantPrefill !== undefined) {
+    if (typeof raw.assistantPrefill === "boolean") {
+      config.assistantPrefill = raw.assistantPrefill;
+    } else {
+      issues.push({ path, message: "assistantPrefill: expected a boolean, kept default" });
+    }
+  }
 
   // temperature: any number in [0, 2]; 0 is the sane reviewer default.
   if (raw.temperature !== undefined) {

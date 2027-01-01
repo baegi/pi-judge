@@ -173,18 +173,19 @@ dir, beside pi-permission-system's own config — independent of where the packa
 is installed). Every field except `provider` and `model` has a default. Invalid
 or unknown fields are ignored, with a warning naming them.
 
-| Field           | Type                                                          | Default          | Notes                                                                                     |
-| --------------- | ------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| `provider`      | string                                                        | — (**required**) | provider id from your pi model registry (`~/.pi/agent/models.json`)                       |
-| `model`         | string                                                        | — (**required**) | model id within that provider; a model without thinking is recommended                    |
-| `mode`          | `"observe"` \| `"active"` \| `"off"`                          | `"observe"`      | see [How it works](#how-it-works); switchable at runtime with [`/judge`](#commands)       |
-| `maxAllowRisk`  | `"none"` \| `"low"` \| `"medium"` \| `"high"` \| `"critical"` | `"low"`          | highest risk an auto-allow may carry in `active` mode                                     |
-| `timeoutMs`     | positive integer                                              | `15000`          | per-review budget; covers the whole model call                                            |
-| `maxTokens`     | positive integer                                              | `512`            | judge answer budget                                                                       |
-| `temperature`   | number in `[0, 2]`                                            | `0`              | no sampling by default: the same command gets the same verdict, so reviews are repeatable |
-| `failureBudget` | positive integer                                              | `3`              | consecutive machinery failures before the session circuit breaker opens                   |
-| `globalHints`   | string[]                                                      | `[]`             | global policy notes appended to the judge's prompt (see [Hints](#hints))                  |
-| `projectHints`  | object: cwd → string[]                                        | `{}`             | per-project policy notes, keyed by absolute cwd (or `~/path`)                             |
+| Field              | Type                                                          | Default          | Notes                                                                                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`         | string                                                        | — (**required**) | provider id from your pi model registry (`~/.pi/agent/models.json`)                                                                                                                                                         |
+| `model`            | string                                                        | — (**required**) | model id within that provider; a model without thinking is recommended                                                                                                                                                      |
+| `mode`             | `"observe"` \| `"active"` \| `"off"`                          | `"observe"`      | see [How it works](#how-it-works); switchable at runtime with [`/judge`](#commands)                                                                                                                                         |
+| `maxAllowRisk`     | `"none"` \| `"low"` \| `"medium"` \| `"high"` \| `"critical"` | `"low"`          | highest risk an auto-allow may carry in `active` mode                                                                                                                                                                       |
+| `timeoutMs`        | positive integer                                              | `15000`          | per-review budget; covers the whole model call                                                                                                                                                                              |
+| `maxTokens`        | positive integer                                              | `512`            | judge answer budget                                                                                                                                                                                                         |
+| `assistantPrefill` | boolean                                                       | `false`          | seed each request with a trailing assistant message opening the verdict JSON (`{"summary": "`) so the model continues inside the JSON instead of thinking first; See [Reasoning models](#reasoning-models-on-local-servers) |
+| `temperature`      | number in `[0, 2]`                                            | `0`              | no sampling by default: the same command gets the same verdict, so reviews are repeatable                                                                                                                                   |
+| `failureBudget`    | positive integer                                              | `3`              | consecutive machinery failures before the session circuit breaker opens                                                                                                                                                     |
+| `globalHints`      | string[]                                                      | `[]`             | global policy notes appended to the judge's prompt (see [Hints](#hints))                                                                                                                                                    |
+| `projectHints`     | object: cwd → string[]                                        | `{}`             | per-project policy notes, keyed by absolute cwd (or `~/path`)                                                                                                                                                               |
 
 Minimal config:
 
@@ -389,10 +390,18 @@ local OpenAI-compatible server:
 With that, pi-ai sends `enable_thinking: false` for the judge (no reasoning
 effort requested) and `true` for the main thread when its thinking level is set.
 Verify with any live-suite run: its wire probe reports the stop reason and
-thinking-block count of the judge's reply. The probe retries once on transient
-failures (a thrown call, or a reply cut short by the timeout — a local server
-starting, swapping, or briefly busy); a reply that COMPLETES empty is never
-retried, because that is exactly the config case this section describes.
+thinking-block count of the judge's reply.
+
+Some model templates (e.g. Muse Glimmer's) don't let you disable reasoning. For
+those, `assistantPrefill: true` forces direct JSON generation: the request ends
+with a trailing assistant message containing the opening of the verdict object
+(`{"summary": "`) forcing the model to continue inside the already open response
+json instead of opening a thinking block first. It is opt-in because some
+servers may restart the turn or reject trailing assistant messages. The probe
+retries once on transient failures (a thrown call, or a reply cut short by the
+timeout — a local server starting, swapping, or briefly busy); a reply that
+COMPLETES empty is never retried, because that is exactly the config case this
+section describes.
 
 ## Limitations
 

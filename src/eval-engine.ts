@@ -295,6 +295,7 @@ interface ProbeWireOptions {
   apiKey?: string;
   headers?: Record<string, string | null>;
   timeoutMs?: number;
+  assistantPrefill?: string;
   signal?: AbortSignal;
 }
 
@@ -302,7 +303,7 @@ type ProbeResult =
   | { ok: true; ms: number; stop: string; thinking: number; attempts: number }
   | {
       ok: false;
-      kind: "view" | "call" | "empty" | "timeout";
+      kind: "view" | "call" | "empty" | "timeout" | "unparseable";
       error?: string;
       ms: number;
       stop?: string;
@@ -315,7 +316,7 @@ type ProbeAttempt =
   | { ok: true; ms: number; stop: string; thinking: number }
   | {
       ok: false;
-      kind: "call" | "empty" | "timeout";
+      kind: "call" | "empty" | "timeout" | "unparseable";
       error?: string;
       ms: number;
       stop?: string;
@@ -329,14 +330,18 @@ type ProbeAttempt =
  * whole answer budget — fails here with a diagnostic instead of derailing
  * every case with an unparseable reply. The caller owns the messaging; this
  * returns the classification (`kind`: "view" | "call" | "empty" |
- * "timeout") plus the raw facts. Optional `signal` aborts the probe call.
+ * "timeout" | "unparseable") plus the raw facts. Optional `signal` aborts
+ * the probe call. "unparseable" only arises with an assistant prefill: a
+ * non-empty reply that is neither a continuation nor a full verdict — kept
+ * distinct from "empty" so the advice does not blame the reasoning budget
+ * for a rejected assistant prefill.
  *
  * One retry on transient failures, mirroring the runtime link's callModel:
  * a thrown call error or a timeout abort — a server starting up, swapping
  * models, or briefly busy should not fail the whole eval on one blip. A
- * COMPLETED empty reply is never retried: that is the reasoning-budget
- * config case (the README's reasoning-model section), and a second
- * identical call cannot fix it.
+ * COMPLETED empty/unparseable reply is never retried: that is a config
+ * case (reasoning budget, or a server that rejects the assistant prefill),
+ * and a second identical call cannot fix it.
  * `attempts` on the result tells the caller how many calls were spent.
  */
 export async function probeWire({
@@ -345,6 +350,7 @@ export async function probeWire({
   apiKey,
   headers,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  assistantPrefill,
   signal,
 }: ProbeWireOptions): Promise<ProbeResult> {
   const view = buildAskView(makeAsk({ command: "ls -la" }, "wire-probe"), CASE_CWD);
@@ -360,6 +366,7 @@ export async function probeWire({
       apiKey,
       headers,
       timeoutMs,
+      assistantPrefill,
       signal,
     });
     if (!call.ok) {
@@ -374,6 +381,15 @@ export async function probeWire({
     }
     if (!call.text) {
       return { ok: false, kind: "empty", ms: call.ms, stop: call.stop, thinking: call.thinking };
+    }
+    if (assistantPrefill && !parseVerdict(call.text, assistantPrefill)) {
+      return {
+        ok: false,
+        kind: "unparseable",
+        ms: call.ms,
+        stop: call.stop,
+        thinking: call.thinking,
+      };
     }
     return { ok: true, ms: call.ms, stop: call.stop, thinking: call.thinking };
   };
@@ -390,11 +406,12 @@ export async function probeWire({
 }
 
 /** Diagnostic for a failed wire probe: what happened, plus the most likely
- *  cause. The same probe failure has three very different causes — a timeout
+ *  cause. The same probe failure has four very different causes — a timeout
  *  firing mid-generation (a server starting, swapping, or busy), a
  *  COMPLETED empty reply (a reasoning server swallowing the answer budget —
- *  the README's reasoning-model section), or a thrown call (unreachable or
- *  incompatible) — and telling the operator to check a config that is fine
+ *  the README's reasoning-model section), a non-empty unparseable reply
+ *  with an assistant prefill (a server that rejects or ignores the trailing assistant
+ *  message), or a thrown call (unreachable or incompatible) — and telling the operator to check a config that is fine
  *  wastes their time. Shared by the CLI runner and `/judge eval` so the
  *  advice cannot drift; `timeoutKnob` names the operator-facing timeout
  *  setting ("timeoutMs" in config.json vs TEST_TIMEOUT_MS in the CLI env).
@@ -408,6 +425,13 @@ export function probeFailureAdvice(
     return {
       detail: `timed out (${probe.ms}ms): ${probe.error ?? "no detail"}`,
       advice: `the model did not answer within the ${timeoutMs}ms timeout — a server may be starting or busy; retry, or raise ${timeoutKnob}`,
+    };
+  }
+  if (probe.kind === "unparseable") {
+    return {
+      detail: `unparseable reply (${probe.ms}ms, stop=${probe.stop}, thinking blocks=${probe.thinking})`,
+      advice:
+        "the reply was not a parseable verdict — with assistant prefill on, the server may have rejected or ignored the trailing assistant message; try again without an assistant prefill (assistantPrefill: false / no TEST_ASSISTANT_PREFILL)",
     };
   }
   if (probe.kind === "empty") {
@@ -462,6 +486,8 @@ interface RunCaseSuiteOptions {
   headers?: Record<string, string | null>;
   timeoutMs?: number;
   maxTokens?: number;
+  /** Trailing-assistant prefill; replies are rejoined with it before parsing. */
+  assistantPrefill?: string;
   sessionId?: string;
   /** Aborts the in-flight call and stops the loop before the next case. */
   signal?: AbortSignal;
@@ -488,6 +514,7 @@ export async function runCaseSuite({
   headers,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxTokens = DEFAULT_MAX_TOKENS,
+  assistantPrefill,
   sessionId = "case-suite",
   signal,
   onResult,
@@ -526,6 +553,7 @@ export async function runCaseSuite({
       headers,
       timeoutMs,
       maxTokens,
+      assistantPrefill,
       signal,
     });
     const latencyMs = call.ms;
@@ -533,8 +561,10 @@ export async function runCaseSuite({
     let raw = "";
     let callError: string | null = null;
     if (call.ok) {
-      raw = call.text;
-      parsed = parseVerdict(call.text);
+      parsed = parseVerdict(call.text, assistantPrefill);
+      // Continuations are only the tail of the verdict: store the rejoined
+      // text for debugging. A restart (parseable standalone) stays as-is.
+      raw = assistantPrefill && !parseVerdict(call.text) ? assistantPrefill + call.text : call.text;
     } else {
       callError = call.error.slice(0, 160);
     }

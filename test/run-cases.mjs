@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import { ModelRuntime, ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 import { formatResultLine, report } from "./case-report.mjs";
+import { JUDGE_ASSISTANT_PREFILL } from "../src/prompt.ts";
 import { DEFAULT_TIMEOUT_MS } from "../src/config.ts";
 import {
   CASE_SUITES,
@@ -64,6 +65,9 @@ if (!provider || !modelId) {
   process.exit(0);
 }
 const timeoutMs = Number(process.env.TEST_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
+// TEST_ASSISTANT_PREFILL=1 seeds each request with JUDGE_ASSISTANT_PREFILL (live check of config.assistantPrefill).
+const assistantPrefill =
+  process.env.TEST_ASSISTANT_PREFILL === "1" ? JUDGE_ASSISTANT_PREFILL : undefined;
 
 // Cases first: a malformed case file fails before the wire probe spends a call.
 const loaded = loadEvalCases(names);
@@ -99,6 +103,7 @@ const probe = await probeWire({
   apiKey: auth.apiKey,
   headers: auth.headers,
   timeoutMs,
+  assistantPrefill,
 });
 if (!probe.ok) {
   const { detail, advice } = probeFailureAdvice(probe, timeoutMs, "TEST_TIMEOUT_MS");
@@ -122,6 +127,7 @@ for (const name of names) {
     apiKey: auth.apiKey,
     headers: auth.headers,
     timeoutMs,
+    assistantPrefill,
     sessionId,
     onResult: (r) => console.log(formatResultLine(r)),
   });

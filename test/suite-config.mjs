@@ -272,6 +272,7 @@ import { join } from "node:path";
         failureBudget: -1,
         provider: "",
         mode: "nonsense",
+        assistantPrefill: "yes",
       }),
       "utf8",
     );
@@ -288,8 +289,20 @@ import { join } from "node:path";
         /temperature/.test(messages) &&
         /failureBudget/.test(messages) &&
         /provider/.test(messages) &&
-        /mode/.test(messages),
+        /mode/.test(messages) &&
+        bad.config.assistantPrefill === DEFAULT_CONFIG.assistantPrefill &&
+        /assistantPrefill/.test(messages),
       JSON.stringify(bad.issues),
+    );
+
+    writeFileSync(path, JSON.stringify({ assistantPrefill: true }), "utf8");
+    const pref = loadConfig(path);
+    check(
+      "loader: assistantPrefill true loads, default false",
+      pref.config.assistantPrefill === true &&
+        pref.issues.length === 0 &&
+        DEFAULT_CONFIG.assistantPrefill === false,
+      JSON.stringify(pref.issues),
     );
 
     // Unknown fields are reported by name; known fields still load.
