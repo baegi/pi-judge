@@ -155,6 +155,17 @@ pi install /path/to/pi-judge
 npm install   # pi does not install dependencies for local paths
 ```
 
+### Paseo
+
+If you use [Paseo](https://paseo.sh), verdicts only appear in pi's TUI by
+default. The [paseo-pi-judge](https://github.com/baegi/paseo-pi-judge) plugin
+surfaces them as timeline rows instead:
+
+```sh
+paseo plugin install npm:paseo-pi-judge
+paseo plugin enable paseo-pi-judge
+```
+
 ## Configuration
 
 `config.json` sits at `~/.pi/agent/extensions/pi-judge/config.json` (the agent
