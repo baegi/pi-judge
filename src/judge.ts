@@ -28,7 +28,7 @@ import { callModel, type RegistryLike } from "./model.ts";
 import { buildAskView, buildPrompts, type AskView } from "./prompt.ts";
 import type { JudgeEntryData, JudgeEntryKind } from "./entry-schema.ts";
 import { clampText, SUMMARY_MAX_CHARS } from "./text.ts";
-import { mapOutcome, parseVerdict, type Outcome } from "./verdict.ts";
+import { mapOutcome, parseFailureKind, parseVerdict, type Outcome } from "./verdict.ts";
 
 export interface JudgeDeps {
   /** Fixed for this link's lifetime; a mode switch builds a fresh link. */
@@ -276,7 +276,7 @@ async function reviewAsk(
   if (!parsed) {
     state.consecutiveFailures++;
     if (state.consecutiveFailures >= config.failureBudget) tripCircuit(state, deps, "failures");
-    const kind = result.ok ? ("no-json" as const) : result.kind;
+    const kind = result.ok ? parseFailureKind(result.text) : result.kind;
     const outcome = mapOutcome(null, {
       mode: config.mode,
       deferKind: kind,

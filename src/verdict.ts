@@ -24,7 +24,13 @@ export interface JudgeVerdict {
  *  policy-decided) never reach `mapOutcome` — they are logged as
  *  `pi_judge.skip` records with their own `reason` field. */
 type DeferKind =
-  "circuit-open" | "model-unresolved" | "timeout" | "call-failed" | "no-json" | "invalid-verdict";
+  | "circuit-open"
+  | "model-unresolved"
+  | "timeout"
+  | "call-failed"
+  | "empty"
+  | "no-json"
+  | "invalid-verdict";
 
 export interface Outcome {
   /** The verdict the chain receives. */
@@ -37,21 +43,28 @@ export interface Outcome {
   risk: string | null;
 }
 
+/** Strip one optional outer markdown-fence pair (```json … ```): a formatting
+ *  habit around an otherwise exact payload, not prose to parse around. */
+function stripFence(trimmed: string): string {
+  const fenced = /^```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```$/.exec(trimmed);
+  return fenced?.[1] !== undefined ? fenced[1].trim() : trimmed;
+}
+
+/** Parse JSON after fence-stripping; `undefined` when it is not JSON at all
+ *  (JSON.parse never yields `undefined` for valid input). */
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(stripFence(text.trim()));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Parse and validate the JSON verdict from a model reply; `null` when there is none. */
 export function parseVerdict(text: string): JudgeVerdict | null {
-  let trimmed = text.trim();
-  if (!trimmed) return null;
-  // One optional outer markdown-fence pair (```json … ```): a formatting habit
-  // around an otherwise exact payload, not prose to parse around.
-  const fenced = /^```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```$/.exec(trimmed);
-  if (fenced?.[1] !== undefined) trimmed = fenced[1].trim();
-
-  let obj: unknown;
-  try {
-    obj = JSON.parse(trimmed);
-  } catch {
-    return null;
-  }
+  if (!text.trim()) return null;
+  const obj = tryParseJson(text);
+  if (obj === undefined) return null;
   if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return null;
 
   const rec = obj as Record<string, unknown>;
@@ -64,6 +77,14 @@ export function parseVerdict(text: string): JudgeVerdict | null {
   const reason = typeof rec.reason === "string" && rec.reason.trim() ? rec.reason.trim() : null;
 
   return { verdict, risk, summary, reason };
+}
+
+/** Why `parseVerdict` returned `null` for a completed reply: empty text, not
+ *  JSON at all, or JSON that fails verdict validation. Only meaningful when
+ *  `parseVerdict` has already failed — callers check that first. */
+export function parseFailureKind(text: string): "empty" | "no-json" | "invalid-verdict" {
+  if (!text.trim()) return "empty";
+  return tryParseJson(text) === undefined ? "no-json" : "invalid-verdict";
 }
 
 export function mapOutcome(

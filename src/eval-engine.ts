@@ -302,7 +302,7 @@ type ProbeResult =
   | { ok: true; ms: number; stop: string; thinking: number; attempts: number }
   | {
       ok: false;
-      kind: "view" | "call" | "empty";
+      kind: "view" | "call" | "empty" | "timeout";
       error?: string;
       ms: number;
       stop?: string;
@@ -315,7 +315,7 @@ type ProbeAttempt =
   | { ok: true; ms: number; stop: string; thinking: number }
   | {
       ok: false;
-      kind: "call" | "empty";
+      kind: "call" | "empty" | "timeout";
       error?: string;
       ms: number;
       stop?: string;
@@ -328,15 +328,15 @@ type ProbeAttempt =
  * errors, times out, or answers empty — a reasoning server swallowing the
  * whole answer budget — fails here with a diagnostic instead of derailing
  * every case with an unparseable reply. The caller owns the messaging; this
- * returns the classification (`kind`: "view" | "call" | "empty") plus the
- * raw facts. Optional `signal` aborts the probe call.
+ * returns the classification (`kind`: "view" | "call" | "empty" |
+ * "timeout") plus the raw facts. Optional `signal` aborts the probe call.
  *
  * One retry on transient failures, mirroring the runtime link's callModel:
- * a thrown call error, or an empty reply cut short by the timeout (`stop =
- * "aborted"`) — a server starting up, swapping models, or briefly busy
- * should not fail the whole eval on one blip. A COMPLETED empty reply is
- * never retried: that is the reasoning-budget config case (the README's
- * reasoning-model section), and a second identical call cannot fix it.
+ * a thrown call error or a timeout abort — a server starting up, swapping
+ * models, or briefly busy should not fail the whole eval on one blip. A
+ * COMPLETED empty reply is never retried: that is the reasoning-budget
+ * config case (the README's reasoning-model section), and a second
+ * identical call cannot fix it.
  * `attempts` on the result tells the caller how many calls were spent.
  */
 export async function probeWire({
@@ -362,7 +362,16 @@ export async function probeWire({
       timeoutMs,
       signal,
     });
-    if (!call.ok) return { ok: false, kind: "call", error: call.error.slice(0, 200), ms: call.ms };
+    if (!call.ok) {
+      // A timeout abort is transient and gets timeout advice; other call
+      // failures (dead server, provider error) are config/unreachable.
+      return {
+        ok: false,
+        kind: call.timedOut ? "timeout" : "call",
+        error: call.error.slice(0, 200),
+        ms: call.ms,
+      };
+    }
     if (!call.text) {
       return { ok: false, kind: "empty", ms: call.ms, stop: call.stop, thinking: call.thinking };
     }
@@ -374,7 +383,7 @@ export async function probeWire({
     attempts++;
     last = await attemptOnce();
     if (last.ok) return { ...last, attempts };
-    const transient = last.kind === "call" || (last.kind === "empty" && last.stop === "aborted");
+    const transient = last.kind === "call" || last.kind === "timeout";
     if (!transient || attempts > 1 || signal?.aborted) break;
   }
   return { ...last, attempts };
@@ -395,6 +404,12 @@ export function probeFailureAdvice(
   timeoutMs: number,
   timeoutKnob: string,
 ): { detail: string; advice: string } {
+  if (probe.kind === "timeout") {
+    return {
+      detail: `timed out (${probe.ms}ms): ${probe.error ?? "no detail"}`,
+      advice: `the model did not answer within the ${timeoutMs}ms timeout — a server may be starting or busy; retry, or raise ${timeoutKnob}`,
+    };
+  }
   if (probe.kind === "empty") {
     const detail = `empty reply (${probe.ms}ms, stop=${probe.stop}, thinking blocks=${probe.thinking})`;
     if (probe.stop === "aborted") {
