@@ -76,6 +76,19 @@ export async function streamCall({
         },
       )
       .result();
+    // `result()` resolves (never rejects) on pi-ai error events: a dead
+    // server, a timeout abort, and provider errors all arrive as a normal
+    // reply with stopReason "error"/"aborted" and an errorMessage. Treat
+    // those as failed calls here — otherwise callers see ok:true with
+    // empty/partial text and misclassify the failure as unparseable.
+    if (reply.stopReason === "error" || reply.stopReason === "aborted") {
+      return {
+        ok: false,
+        error: reply.errorMessage ?? `stream ended with stopReason "${reply.stopReason}"`,
+        timedOut: reply.stopReason === "aborted" || (timeoutSignal?.aborted ?? false),
+        ms: Date.now() - t0,
+      };
+    }
     return {
       ok: true,
       text: contentText(reply.content, ""),

@@ -259,6 +259,119 @@ import { DEFAULT_CONFIG } from "../src/config.ts";
   check("garbage reply → deferKind no-json", rec?.deferKind === "no-json");
 }
 
+// --- 9b. error/aborted stopReasons are call failures, not no-json -----------
+// pi-ai's result() resolves (never rejects) on error events, so a dead
+// server or a timeout abort arrives as a reply with stopReason
+// "error"/"aborted", not a thrown call. streamCall must classify those
+// as failures (and callModel must retry them), not as unparseable replies.
+{
+  // Registry stub replying with a fixed stopReason/errorMessage for the
+  // first `badTimes` calls, then a valid verdict.
+  const stopReasonRegistry = (badTimes, stopReason, errorMessage) => {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      find: () => ({ provider: "test-provider", id: "test-model" }),
+      getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+      streamSimple: () => ({
+        result: async () => {
+          calls++;
+          if (calls <= badTimes) {
+            return {
+              content: [],
+              stopReason,
+              errorMessage,
+              usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+            };
+          }
+          return { content: [{ type: "text", text: ALLOW_LOW }], stopReason: "stop" };
+        },
+      }),
+    };
+  };
+  const linkFor = (registry) =>
+    createJudgeLink({
+      config: {
+        ...DEFAULT_CONFIG,
+        provider: "test-provider",
+        model: "test-model",
+        mode: "active",
+        maxAllowRisk: "low",
+      },
+      registry: () => registry,
+      cwd: () => "/home/user/test",
+    });
+
+  // Server down: stopReason "error" → call-failed (retried once), and the
+  // provider's errorMessage reaches the debug log.
+  const downRegistry = stopReasonRegistry(2, "error", "connect ECONNREFUSED 127.0.0.1:8080");
+  const downLog = makeLog();
+  const downVerdict = await linkFor(downRegistry).authorize(
+    makeAsk("ls -la"),
+    makeQuery(),
+    downLog,
+  );
+  const downRec = downLog.records.find((r) => r.event === "pi_judge.decision");
+  check(
+    "error stopReason → defer as call-failed, retried once",
+    downVerdict.kind === "defer" &&
+      downRec?.deferKind === "call-failed" &&
+      downRegistry.calls() === 2,
+    JSON.stringify({ verdict: downVerdict, rec: downRec, calls: downRegistry.calls() }),
+  );
+  check(
+    "error stopReason → debug carries the provider errorMessage",
+    downLog.records.find((r) => r.event === "pi_judge.call-failed")?.detail ===
+      "connect ECONNREFUSED 127.0.0.1:8080",
+    JSON.stringify(downLog.records),
+  );
+
+  // Timeout abort, then success: retried like any transient failure.
+  const flakyRegistry = stopReasonRegistry(1, "aborted", "Request was aborted");
+  const flakyVerdict = await linkFor(flakyRegistry).authorize(
+    makeAsk("ls -la"),
+    makeQuery(),
+    makeLog(),
+  );
+  check(
+    "aborted stopReason → retried → allow",
+    flakyVerdict.kind === "allow" && flakyRegistry.calls() === 2,
+    JSON.stringify(flakyVerdict),
+  );
+
+  // Persistent aborts: defer as timeout, not no-json.
+  const timeoutLog = makeLog();
+  const timeoutVerdict = await linkFor(
+    stopReasonRegistry(2, "aborted", "Request was aborted"),
+  ).authorize(makeAsk("ls -la"), makeQuery(), timeoutLog);
+  check(
+    "persistent aborts → defer as timeout",
+    timeoutVerdict.kind === "defer" &&
+      timeoutLog.records.find((r) => r.event === "pi_judge.decision")?.deferKind === "timeout",
+    JSON.stringify(timeoutVerdict),
+  );
+
+  // Parse-failure splits for completed replies: empty text is "empty",
+  // valid JSON with a bad verdict is "invalid-verdict" (not no-json).
+  const emptyLog = makeLog();
+  await linkFor(makeRegistry("")).authorize(makeAsk("ls -la"), makeQuery(), emptyLog);
+  check(
+    "empty reply → deferKind empty",
+    emptyLog.records.find((r) => r.event === "pi_judge.decision")?.deferKind === "empty",
+  );
+  const invalidLog = makeLog();
+  await linkFor(makeRegistry(JSON.stringify({ verdict: "maybe", risk: "low" }))).authorize(
+    makeAsk("ls -la"),
+    makeQuery(),
+    invalidLog,
+  );
+  check(
+    "valid JSON, bad verdict → deferKind invalid-verdict",
+    invalidLog.records.find((r) => r.event === "pi_judge.decision")?.deferKind ===
+      "invalid-verdict",
+  );
+}
+
 // --- 11. truncation floor: a value too long to show the judge in full is never
 // reviewed — its allow would settle the elided span too --------------------------
 {

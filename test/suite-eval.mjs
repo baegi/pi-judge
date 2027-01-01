@@ -167,6 +167,36 @@ const CASE_B = {
     "probe: retries exhausted → call kind, attempts counted",
     dead.ok === false && dead.kind === "call" && dead.attempts === 2,
   );
+
+  // Error/aborted stopReasons now arrive as failed calls (streamCall
+  // classifies them), not as empty replies: persistent aborts report
+  // kind "timeout" (retried once, timeout advice), and a provider error
+  // stop reports kind "call" with the stopReason in the error.
+  const timedOut = await probeWire({
+    registry: fakeRegistry({ emptyTimes: 2, emptyStop: "aborted" }),
+    model: {},
+    apiKey: "k",
+    headers: {},
+  });
+  check(
+    "probe: persistent aborts → kind timeout, retried once",
+    timedOut.ok === false && timedOut.kind === "timeout" && timedOut.attempts === 2,
+    JSON.stringify(timedOut),
+  );
+  const errorStop = await probeWire({
+    registry: fakeRegistry({ emptyTimes: 2, emptyStop: "error" }),
+    model: {},
+    apiKey: "k",
+    headers: {},
+  });
+  check(
+    "probe: error stopReason → kind call, not empty",
+    errorStop.ok === false &&
+      errorStop.kind === "call" &&
+      errorStop.attempts === 2 &&
+      /stopReason "error"/.test(errorStop.error ?? ""),
+    JSON.stringify(errorStop),
+  );
 }
 
 // --- 30. engine: maxTokens + signal -------------------------------------------
