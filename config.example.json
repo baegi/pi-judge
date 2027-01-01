@@ -3,6 +3,7 @@
   "model": "<your-model>",
   "timeoutMs": 15000,
   "maxTokens": 512,
+  "assistantPrefill": false,
   "temperature": 0,
   "mode": "observe",
   "maxAllowRisk": "low",

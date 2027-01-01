@@ -60,10 +60,20 @@ function tryParseJson(text: string): unknown {
   }
 }
 
-/** Parse and validate the JSON verdict from a model reply; `null` when there is none. */
-export function parseVerdict(text: string): JudgeVerdict | null {
+/** Parse and validate the JSON verdict from a model reply; `null` when there is none. `assistantPrefill` (the JUDGE_ASSISTANT_PREFILL the request was seeded with) is rejoined when the reply is only the continuation after it. */
+export function parseVerdict(text: string, assistantPrefill?: string): JudgeVerdict | null {
   if (!text.trim()) return null;
-  const obj = tryParseJson(text);
+  const trimmed = stripFence(text.trim());
+  let obj = tryParseJson(trimmed);
+  if (obj === undefined && assistantPrefill) {
+    // Assistant-prefilled replies arrive as the continuation after
+    // JUDGE_ASSISTANT_PREFILL, not a complete object — rejoin before
+    // parsing. No "starts with {" shortcut: a continuation's summary text
+    // can itself begin with "{", and a malformed restart rejoined under
+    // the opening quote still fails to parse, so the rejoin attempt is
+    // safe either way.
+    obj = tryParseJson(assistantPrefill + trimmed);
+  }
   if (obj === undefined) return null;
   if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return null;
 
@@ -81,10 +91,19 @@ export function parseVerdict(text: string): JudgeVerdict | null {
 
 /** Why `parseVerdict` returned `null` for a completed reply: empty text, not
  *  JSON at all, or JSON that fails verdict validation. Only meaningful when
- *  `parseVerdict` has already failed — callers check that first. */
-export function parseFailureKind(text: string): "empty" | "no-json" | "invalid-verdict" {
+ *  `parseVerdict` has already failed — callers check that first. With an
+ *  `assistantPrefill`, a continuation that rejoins into JSON counts as
+ *  invalid-verdict (it parsed, just not as a usable verdict). */
+export function parseFailureKind(
+  text: string,
+  assistantPrefill?: string,
+): "empty" | "no-json" | "invalid-verdict" {
   if (!text.trim()) return "empty";
-  return tryParseJson(text) === undefined ? "no-json" : "invalid-verdict";
+  if (tryParseJson(text) !== undefined) return "invalid-verdict";
+  if (assistantPrefill && tryParseJson(assistantPrefill + stripFence(text.trim())) !== undefined) {
+    return "invalid-verdict";
+  }
+  return "no-json";
 }
 
 export function mapOutcome(

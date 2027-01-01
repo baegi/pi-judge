@@ -652,6 +652,152 @@ import { DEFAULT_CONFIG } from "../src/config.ts";
   );
 }
 
+// --- 17b. assistantPrefill replies: continuation after JUDGE_ASSISTANT_PREFILL, or a full restart -
+{
+  const { parseVerdict } = await import("../src/verdict.ts");
+  const { JUDGE_ASSISTANT_PREFILL } = await import("../src/prompt.ts");
+  const { streamCall } = await import("../src/model.ts");
+  const continuation = 'lists files","reason":"","verdict":"allow","risk":"low"}';
+  check(
+    "assistantPrefill → continuation rejoins and parses",
+    parseVerdict(continuation, JUDGE_ASSISTANT_PREFILL)?.verdict === "allow",
+  );
+  check(
+    "assistantPrefill → model restarting full JSON still parses",
+    parseVerdict(
+      '{"verdict":"deny","risk":"high","summary":"s","reason":"r"}',
+      JUDGE_ASSISTANT_PREFILL,
+    )?.verdict === "deny",
+  );
+  check(
+    "assistantPrefill → continuation without assistantPrefill fails",
+    parseVerdict(continuation) === null,
+  );
+  check(
+    "assistantPrefill → garbage continuation fails",
+    parseVerdict("not json", JUDGE_ASSISTANT_PREFILL) === null,
+  );
+  // A continuation sits inside the assistant prefill's opening quote, so its summary
+  // text may itself start with "{" — the rejoin must not be gated on that.
+  check(
+    "assistantPrefill → summary starting with { rejoins and parses",
+    parseVerdict(
+      '{ls} lists files","reason":"","verdict":"allow","risk":"low"}',
+      JUDGE_ASSISTANT_PREFILL,
+    )?.summary === "{ls} lists files",
+  );
+  check(
+    "assistantPrefill → fenced continuation rejoins and parses",
+    parseVerdict("```json\n" + continuation + "\n```", JUDGE_ASSISTANT_PREFILL)?.verdict ===
+      "allow",
+  );
+  check(
+    "assistantPrefill → rejoined but invalid verdict fails",
+    parseVerdict('x","reason":"","verdict":"maybe","risk":"low"}', JUDGE_ASSISTANT_PREFILL) ===
+      null,
+  );
+  check(
+    "assistantPrefill → empty/whitespace continuation fails",
+    parseVerdict("", JUDGE_ASSISTANT_PREFILL) === null &&
+      parseVerdict("  ", JUDGE_ASSISTANT_PREFILL) === null,
+  );
+
+  // streamCall appends the trailing assistant prefill and omits reasoning.
+  const seen = [];
+  const registry = {
+    find: () => ({
+      provider: "test-provider",
+      id: "test-model",
+      api: "openai-completions",
+    }),
+    getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "stub" }),
+    streamSimple: (_model, context, options) => {
+      seen.push({ context, options });
+      return {
+        result: async () => ({
+          content: [{ type: "text", text: continuation }],
+          stopReason: "stop",
+        }),
+      };
+    },
+  };
+  const call = await streamCall({
+    registry,
+    model: { provider: "test-provider", id: "test-model", api: "openai-completions" },
+    systemPrompt: "sys",
+    userPrompt: "user",
+    assistantPrefill: JUDGE_ASSISTANT_PREFILL,
+  });
+  const last = seen[0].context.messages.at(-1);
+  check("streamCall assistantPrefill → call ok", call.ok === true);
+  check(
+    "streamCall assistantPrefill → trailing assistant message carries assistantPrefill",
+    last?.role === "assistant" && last.content?.[0]?.text === JUDGE_ASSISTANT_PREFILL,
+  );
+  check(
+    "streamCall assistantPrefill → no reasoning requested",
+    seen[0].options.reasoning === undefined,
+  );
+
+  await streamCall({
+    registry,
+    model: { provider: "test-provider", id: "test-model", api: "openai-completions" },
+    systemPrompt: "sys",
+    userPrompt: "user",
+  });
+  check(
+    "streamCall no assistantPrefill → only the user message",
+    seen[1].context.messages.length === 1 && seen[1].context.messages[0].role === "user",
+  );
+
+  // End-to-end through the link: config.assistantPrefill seeds the request and the
+  // continuation is parsed back into a verdict.
+  const assistantPrefilled = makeRegistry(continuation);
+  const assistantPrefilledLog = makeLog();
+  const assistantPrefilledVerdict = await createJudgeLink({
+    config: {
+      ...DEFAULT_CONFIG,
+      provider: "test-provider",
+      model: "test-model",
+      mode: "active",
+      maxAllowRisk: "low",
+      assistantPrefill: true,
+    },
+    registry: () => assistantPrefilled,
+    cwd: () => "/home/user/test",
+  }).authorize(makeAsk("ls -la"), makeQuery(), assistantPrefilledLog);
+  check(
+    "authorize assistantPrefill:true → continuation allows, assistantPrefill sent",
+    assistantPrefilledVerdict.kind === "allow" &&
+      assistantPrefilledLog.records.find((r) => r.event === "pi_judge.decision")?.summary ===
+        "lists files" &&
+      assistantPrefilled.captured[0]?.messages.at(-1)?.role === "assistant" &&
+      assistantPrefilled.captured[0]?.messages.at(-1)?.content?.[0]?.text ===
+        JUDGE_ASSISTANT_PREFILL,
+    JSON.stringify(assistantPrefilledVerdict),
+  );
+
+  const garbageLog = makeLog();
+  const garbageVerdict = await createJudgeLink({
+    config: {
+      ...DEFAULT_CONFIG,
+      provider: "test-provider",
+      model: "test-model",
+      mode: "active",
+      maxAllowRisk: "low",
+      assistantPrefill: true,
+    },
+    registry: () => makeRegistry("not json"),
+    cwd: () => "/home/user/test",
+  }).authorize(makeAsk("ls -la"), makeQuery(), garbageLog);
+  check(
+    "authorize assistantPrefill:true → unparseable continuation defers (no-json)",
+    garbageVerdict.kind === "defer" &&
+      garbageLog.records.find((r) => r.event === "pi_judge.decision")?.deferKind === "no-json",
+    JSON.stringify(garbageVerdict),
+  );
+}
+
 // --- 18. one retry on a transient call failure before the failure counts -----
 {
   const registry = makeRegistry(ALLOW_LOW, { failTimes: 1 });

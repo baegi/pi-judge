@@ -7,6 +7,9 @@
 
 import type { PromptPermissionDetails } from "@gotgenes/pi-permission-system";
 
+/** Opening of the verdict object, used as a trailing-assistant prefill when `config.assistantPrefill` is on: the model continues from inside the first field instead of reasoning first. The first field is `summary` by generation convention (the prompt's schema example, src/prompt.ts below) — the parser accepts any field order. */
+export const JUDGE_ASSISTANT_PREFILL = '{"summary": "';
+
 /** Cap on the ask value sent to the judge (a 100-line `python3 -c` fits; a pathological megabyte does not). */
 const MAX_VALUE_CHARS = 24_000;
 

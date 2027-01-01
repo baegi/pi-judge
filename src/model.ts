@@ -27,6 +27,8 @@ interface StreamCallOptions {
   timeoutMs?: number;
   maxTokens?: number;
   temperature?: number;
+  /** Trailing-assistant prefill (e.g. JUDGE_ASSISTANT_PREFILL): the model continues from inside this text instead of reasoning first. The returned `text` is only the continuation; rejoin with the assistant prefill before parsing. */
+  assistantPrefill?: string;
   /** Composed with the per-call timeout; aborting it fails the call. */
   signal?: AbortSignal;
 }
@@ -54,6 +56,7 @@ export async function streamCall({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxTokens = DEFAULT_MAX_TOKENS,
   temperature = 0,
+  assistantPrefill,
   signal,
 }: StreamCallOptions): Promise<StreamCallResult> {
   const t0 = Date.now();
@@ -62,10 +65,38 @@ export async function streamCall({
   let timeoutSignal: AbortSignal | undefined;
   try {
     timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const messages: Parameters<RegistryLike["streamSimple"]>[1]["messages"] = [
+      { role: "user", content: userPrompt, timestamp: t0 },
+    ];
+    if (assistantPrefill) {
+      // Zeroed stub: the converters send only the text blocks of an
+      // assistant turn (plus provider-specific bookkeeping); the rest
+      // satisfies the message type.
+      messages.push({
+        role: "assistant",
+        content: [{ type: "text", text: assistantPrefill }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop",
+        timestamp: t0,
+      });
+    }
+    // No `reasoning` requested: judge calls never need reasoning, and
+    // omission is what sends no reasoning effort on the wire (pi-ai maps
+    // an explicit "off" to the same omission).
     const reply = await registry
       .streamSimple(
         model,
-        { systemPrompt, messages: [{ role: "user", content: userPrompt, timestamp: t0 }] },
+        { systemPrompt, messages },
         {
           apiKey,
           headers,
@@ -164,6 +195,8 @@ interface CallBudget {
   timeoutMs: number;
   maxTokens: number;
   temperature: number;
+  /** Trailing-assistant prefill, forwarded to streamCall. */
+  assistantPrefill?: string;
 }
 
 type CallResult =
@@ -227,6 +260,7 @@ export async function callModel(
       timeoutMs: budget.timeoutMs,
       maxTokens: budget.maxTokens,
       temperature: budget.temperature,
+      assistantPrefill: budget.assistantPrefill,
     });
     if (call.ok) return { ok: true, text: call.text, latencyMs: Date.now() - started };
     return {
